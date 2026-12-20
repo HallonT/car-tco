@@ -30,6 +30,7 @@
   label.f input, label.f select, .feat input, .feat select, textarea { font: inherit; color: var(--text); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; width: 100%; }
   label.f input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
   label.f input, label.f select { min-width: 0; }
+  label.f select.unitsel { width: auto; flex: none; padding: 6px 4px; }
   label.f .unit { white-space: nowrap; font-size: 12px; color: var(--muted); }
   label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 4px; }
   .hint { font-size: 11px; color: #9aa1ad; }
@@ -189,7 +190,7 @@ const DEAL_SECTIONS = [
   ]},
   { title: 'Purchase & loan', fields: [
     { k: 'price', l: 'Purchase price (base)', u: 'kr', t: 'loan', h: 'Excluding the optional features below' },
-    { k: 'down', l: 'Down payment', u: 'kr', t: 'loan', h: 'Kontantinsats – min 20% by law' },
+    { k: 'down', l: 'Down payment', t: 'loan', unitKey: 'downMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'Kontantinsats – min 20% by law. In % it follows the price incl. chosen features.' },
     { k: 'rate', l: 'Interest rate', u: '%', t: 'loan', h: 'Nominal rate' },
     { k: 'loanTerm', l: 'Loan term', u: 'months', t: 'loan' },
     { k: 'balloon', l: 'Balloon / residual debt', u: 'kr', t: 'loan', h: 'Restskuld at end of loan term (0 = fully amortised)' },
@@ -213,7 +214,7 @@ function blankDeal(type) {
   return {
     id: uid(), type, name: '', months: 36, fuel: 'petrol', consL: '', consKWh: '', link: '', notes: '',
     monthly: '', firstPayment: '', setupFee: '', mileage: 1500, overage: '', endCost: '', taxIncl: false, serviceIncl: false,
-    price: '', down: '', rate: '', loanTerm: 36, balloon: '', loanSetup: '', aviFee: '', resale: '', featRetain: 40,
+    price: '', down: '', downMode: 'kr', rate: '', loanTerm: 36, balloon: '', loanSetup: '', aviFee: '', resale: '', featRetain: 40,
     insurance: '', tax: '', service: '', tires: '', otherMonthly: '',
     features: {},
     created: Date.now(), updated: Date.now(),
@@ -259,7 +260,7 @@ function calc(d, S, level) {
     if (num(d.endCost)) lines.push(['Return costs', num(d.endCost)]);
   } else {
     const price = num(d.price) + featCost;
-    const down = num(d.down);
+    const down = d.downMode === 'pct' ? price * num(d.down) / 100 : num(d.down);
     const financed = Math.max(0, price - down);
     const term = Math.max(1, num(d.loanTerm));
     const balloon = num(d.balloon);
@@ -283,7 +284,7 @@ function calc(d, S, level) {
     if (fees) lines.push(['Loan fees', fees]);
     if (opp) lines.push(['Opportunity cost of down payment', opp]);
 
-    info = { price, financed, interest, resale, remaining: months < term ? Math.max(0, bal) : 0, balloon, term };
+    info = { price, down, financed, interest, resale, remaining: months < term ? Math.max(0, bal) : 0, balloon, term };
     if (price && down < price * 0.2) warnings.push(`Down payment is below the legal 20% minimum (${kr(price * 0.2)})`);
     if (months < term) warnings.push(`You sell before the loan ends – ${kr(Math.max(0, bal))} left to repay from the sale`);
     if (!num(d.resale) && num(d.price)) warnings.push('No resale value entered – value loss assumes the car is worth 0');
@@ -305,14 +306,14 @@ function calc(d, S, level) {
 }
 
 /* ---------------- Settings UI ---------------- */
-function fieldHTML(f, value, prefix, hint) {
+function fieldHTML(f, value, prefix, hint, obj) {
   const id = prefix + f.k;
   if (f.kind === 'check') return `<label class="check"><input type="checkbox" id="${id}" data-k="${f.k}" ${value ? 'checked' : ''}> ${esc(f.l)}</label>`;
   let input;
   if (f.kind === 'select') input = `<select id="${id}" data-k="${f.k}">${f.opts.map(([v, t]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
   else input = `<input id="${id}" data-k="${f.k}" type="text" ${f.kind === 'text' ? '' : 'inputmode="decimal"'} value="${esc(value)}">`;
   const h = hint ?? f.h;
-  return `<label class="f" ${f.wide ? 'style="grid-column: 1 / -1"' : ''}>${esc(f.l)}<span class="row">${input}${f.u ? `<span class="unit">${f.u}</span>` : ''}</span>${h ? `<span class="hint">${esc(h)}</span>` : ''}</label>`;
+  return `<label class="f" ${f.wide ? 'style="grid-column: 1 / -1"' : ''}>${esc(f.l)}<span class="row">${input}${f.units ? `<select class="unitsel" data-k="${f.unitKey}">${f.units.map(([v, t]) => `<option value="${v}" ${(obj?.[f.unitKey] || f.units[0][0]) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : ''}${f.u ? `<span class="unit">${f.u}</span>` : ''}</span>${h ? `<span class="hint">${esc(h)}</span>` : ''}</label>`;
 }
 
 function renderSettings() {
@@ -425,7 +426,7 @@ function renderEditor() {
     const fields = sec.fields.filter(f => (f.t === 'both' || f.t === d.type) && (!f.show || f.show(d)));
     if (!fields.length) continue;
     html += `<h3>${sec.title}</h3><div class="grid">`;
-    for (const f of fields) html += fieldHTML(f, d[f.k], 'd_', isLease ? (f.hLease ?? f.h) : (f.hLoan ?? f.h));
+    for (const f of fields) html += fieldHTML(f, d[f.k], 'd_', isLease ? (f.hLease ?? f.h) : (f.hLoan ?? f.h), d);
     html += `</div>`;
   }
   // Features
@@ -453,6 +454,12 @@ function renderEditor() {
   form.querySelectorAll('[data-k]').forEach(el => {
     const ev = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
     el.addEventListener(ev, () => {
+      if (el.dataset.k === 'downMode') {
+        // Convert the current value so the down payment stays the same
+        const p = num(d.price);
+        if (p && d.down !== '') d.down = String(el.value === 'pct' ? Math.round(num(d.down) / p * 1000) / 10 : Math.round(p * num(d.down) / 100));
+        d.downMode = el.value; draftDirty = true; renderEditor(); return;
+      }
       d[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
       draftDirty = true; updateDirty();
       if (el.dataset.k === 'fuel') renderEditor();
@@ -480,6 +487,7 @@ function renderResult() {
   if (d.type === 'loan') {
     const i = must.info;
     extra = `<table class="breakdown" style="margin-top:12px;font-size:12px">
+      <tr><td class="muted">Down payment</td><td class="num">${kr(i.down)}${i.price ? ` (${(i.down / i.price * 100).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} %)` : ''}</td></tr>
       <tr><td class="muted">Loan amount</td><td class="num">${kr(i.financed)}</td></tr>
       <tr><td class="muted">Monthly loan payment (excl. avi)</td><td class="num">${kr(must.payment)}</td></tr>
       ${i.balloon ? `<tr><td class="muted">Balloon due after ${i.term} months</td><td class="num">${kr(i.balloon)}</td></tr>` : ''}
