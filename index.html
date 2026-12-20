@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car TCO – lease vs loan</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+    --accent: #2563eb; --accent-soft: #e8efff; --good: #0f7b4b; --good-soft: #e3f5ec;
+    --warn: #a15c00; --warn-soft: #fff4e0; --bad: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 18px 24px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .card h3 { font-size: 13px; margin: 16px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); padding: 6px 12px; border-radius: 6px; cursor: pointer; color: var(--text); }
+  button:hover { border-color: #c5cad3; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover { filter: brightness(1.08); }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  button.danger { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; }
+  label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  label.f .row { display: flex; align-items: center; gap: 6px; }
+  label.f input, label.f select, .feat input, .feat select, textarea { font: inherit; color: var(--text); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; width: 100%; }
+  label.f input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  label.f input, label.f select { min-width: 0; }
+  label.f .unit { white-space: nowrap; font-size: 12px; color: var(--muted); }
+  label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .hint { font-size: 11px; color: #9aa1ad; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+  .sticky { position: sticky; top: 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.best td { background: var(--good-soft); }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .tag.loan { background: #f1e8ff; color: #6d28d9; }
+  .tag.must { background: var(--warn-soft); color: var(--warn); }
+  .tag.maybe { background: #eef0f3; color: var(--muted); }
+  .warn { color: var(--warn); font-size: 12px; }
+  .warnbox { background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 8px 10px; font-size: 12px; margin-top: 10px; }
+  .warnbox div + div { margin-top: 3px; }
+  .feat { display: grid; grid-template-columns: minmax(0,1fr) 150px 130px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .feat:last-child { border-bottom: 0; }
+  .levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .level { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .level.main { border-color: var(--accent); background: var(--accent-soft); }
+  .level .lbl { font-size: 11px; color: var(--muted); }
+  .level .big { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .level .sub { font-size: 11px; color: var(--muted); }
+  .breakdown td { padding: 5px 4px; }
+  .breakdown tr.total td { font-weight: 700; border-top: 2px solid var(--text); border-bottom: 0; }
+  .neg { color: var(--good); }
+  .empty { color: var(--muted); padding: 20px 0; text-align: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 5px 10px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  details summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+  details[open] summary { margin-bottom: 12px; }
+  .settings-feat { display: grid; grid-template-columns: 1fr 130px auto; gap: 8px; margin-bottom: 6px; max-width: 520px; }
+  .muted { color: var(--muted); }
+  .actions { white-space: nowrap; }
+  .dirty { font-size: 12px; color: var(--warn); font-weight: 500; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚗 Car TCO calculator <span class="muted" style="font-weight:400;font-size:13px">— privatleasing vs billån</span></h1>
+  <button onclick="newDeal('lease')">+ New lease deal</button>
+  <button onclick="newDeal('loan')">+ New purchase (loan)</button>
+  <button onclick="exportData()" title="Download all deals and settings as a JSON file">Export</button>
+  <button onclick="document.getElementById('importFile').click()" title="Load deals from a JSON file">Import</button>
+  <input type="file" id="importFile" accept="application/json" hidden onchange="importData(this)">
+</header>
+
+<main>
+  <div class="card">
+    <details id="settingsBox">
+      <summary>⚙️ My assumptions (shared by all deals)</summary>
+      <div class="grid" id="settingsForm"></div>
+      <h3>Features I care about</h3>
+      <div class="hint" style="margin-bottom:8px">"Must have" features are always included in the main TCO figure. "Maybe" features only count in the "fully loaded" figure.</div>
+      <div id="featureSettings"></div>
+      <button class="small" onclick="addFeature()">+ Add feature</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>Saved deals
+      <span style="flex:1"></span>
+      <span class="muted" style="font-weight:400;font-size:12px">Sort by</span>
+      <span class="seg" id="sortSeg"></span>
+    </h2>
+    <div id="compare"></div>
+  </div>
+
+  <div class="layout" id="editorWrap" hidden>
+    <div class="card">
+      <h2 id="editorTitle">Deal</h2>
+      <div id="editorForm"></div>
+      <div style="display:flex;gap:8px;margin-top:16px;align-items:center">
+        <button class="primary" onclick="saveDraft()">Save deal</button>
+        <button onclick="closeEditor()">Close</button>
+        <span id="dirty" class="dirty"></span>
+      </div>
+    </div>
+    <div class="card sticky" id="result"></div>
+  </div>
+</main>
+
+<script>
+/* ---------------- Helpers ---------------- */
+const STORE_KEY = 'car-tco-v1';
+const uid = () => Math.random().toString(36).slice(2, 10);
+const num = v => { if (v === undefined || v === null || v === '') return 0; const n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; };
+const kr = n => Math.round(n).toLocaleString('sv-SE') + ' kr';
+const kr2 = n => n.toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' kr';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------- State ---------------- */
+const DEFAULT_SETTINGS = {
+  milPerYear: 1500,
+  petrolPrice: 17.5,
+  dieselPrice: 18.5,
+  elPrice: 2.0,
+  interestDeduction: 30,
+  altReturn: 3,
+  features: [
+    { id: 'tow', name: 'Tow hitch (dragkrok)', priority: 'must' },
+    { id: 'awd', name: '4x4 / AWD', priority: 'maybe' },
+    { id: 'audio', name: 'Premium audio', priority: 'maybe' },
+  ],
+};
+let state = load();
+let draft = null;       // deal being edited
+let draftDirty = false;
+let sortBy = 'must';
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (s && s.settings && Array.isArray(s.deals)) return { settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: s.deals };
+  } catch (e) {}
+  return { settings: structuredClone(DEFAULT_SETTINGS), deals: [] };
+}
+function persist() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  catch (e) {
+    if (!persist.warned) { persist.warned = true; alert('This browser blocks local storage for this page, so deals will not be remembered. Use Export to save them to a file.'); }
+  }
+}
+
+/* ---------------- Field definitions ---------------- */
+const SETTINGS_FIELDS = [
+  { k: 'milPerYear', l: 'Annual driving', u: 'mil/year', h: '1 mil = 10 km' },
+  { k: 'petrolPrice', l: 'Petrol price', u: 'kr/l' },
+  { k: 'dieselPrice', l: 'Diesel price', u: 'kr/l' },
+  { k: 'elPrice', l: 'Electricity price (incl. grid fee)', u: 'kr/kWh' },
+  { k: 'interestDeduction', l: 'Ränteavdrag on loan interest', u: '%', h: 'Usually 30% for a billån with ägarförbehåll. Set 0 if not deductible.' },
+  { k: 'altReturn', l: 'Alternative return on cash', u: '%/year', h: 'What the down payment could earn elsewhere (opportunity cost)' },
+];
+
+// t: 'both' | 'lease' | 'loan'
+const DEAL_SECTIONS = [
+  { title: 'Car', fields: [
+    { k: 'name', l: 'Name', kind: 'text', t: 'both', h: 'e.g. "Volvo XC40 B4 – dealer X"', wide: true },
+    { k: 'months', l: 'Period', u: 'months', t: 'both', hLease: 'Lease term', hLoan: 'How long you plan to keep the car' },
+    { k: 'fuel', l: 'Fuel type', kind: 'select', t: 'both', opts: [['petrol', 'Petrol'], ['diesel', 'Diesel'], ['electric', 'Electric'], ['phev', 'Plug-in hybrid']] },
+    { k: 'consL', l: 'Fuel consumption', u: 'l/mil', t: 'both', show: d => d.fuel !== 'electric', h: 'Real-world, e.g. 0.65' },
+    { k: 'consKWh', l: 'Electricity consumption', u: 'kWh/mil', t: 'both', show: d => d.fuel === 'electric' || d.fuel === 'phev', h: 'Real-world incl. charging loss, e.g. 2.0' },
+    { k: 'link', l: 'Link to offer', kind: 'text', t: 'both' },
+  ]},
+  { title: 'Leasing terms', fields: [
+    { k: 'monthly', l: 'Monthly fee', u: 'kr/month', t: 'lease' },
+    { k: 'firstPayment', l: 'Increased first payment', u: 'kr', t: 'lease', h: 'Förhöjd första hyra, if any' },
+    { k: 'setupFee', l: 'Setup fee', u: 'kr', t: 'lease', h: 'Uppläggningsavgift' },
+    { k: 'mileage', l: 'Included mileage', u: 'mil/year', t: 'lease' },
+    { k: 'overage', l: 'Excess mileage cost', u: 'kr/mil', t: 'lease' },
+    { k: 'endCost', l: 'Expected return costs', u: 'kr', t: 'lease', h: 'Damage, wear, return fee' },
+  ]},
+  { title: 'Purchase & loan', fields: [
+    { k: 'price', l: 'Purchase price (base)', u: 'kr', t: 'loan', h: 'Excluding the optional features below' },
+    { k: 'down', l: 'Down payment', u: 'kr', t: 'loan', h: 'Kontantinsats – min 20% by law' },
+    { k: 'rate', l: 'Interest rate', u: '%', t: 'loan', h: 'Nominal rate' },
+    { k: 'loanTerm', l: 'Loan term', u: 'months', t: 'loan' },
+    { k: 'balloon', l: 'Balloon / residual debt', u: 'kr', t: 'loan', h: 'Restskuld at end of loan term (0 = fully amortised)' },
+    { k: 'loanSetup', l: 'Loan setup fee', u: 'kr', t: 'loan' },
+    { k: 'aviFee', l: 'Monthly invoice fee', u: 'kr/month', t: 'loan', h: 'Aviavgift' },
+    { k: 'resale', l: 'Estimated resale value', u: 'kr', t: 'loan', h: 'At end of your period, base car without the features below' },
+    { k: 'featRetain', l: 'Feature value retained at resale', u: '%', t: 'loan', h: 'Share of option prices you get back when selling' },
+  ]},
+  { title: 'Running costs', fields: [
+    { k: 'insurance', l: 'Insurance', u: 'kr/month', t: 'both', h: 'Helförsäkring – usually required for leasing' },
+    { k: 'tax', l: 'Vehicle tax', u: 'kr/year', t: 'both', h: 'Fordonsskatt' },
+    { k: 'taxIncl', l: 'Tax included in lease fee', kind: 'check', t: 'lease' },
+    { k: 'service', l: 'Service & maintenance', u: 'kr/year', t: 'both' },
+    { k: 'serviceIncl', l: 'Service included in lease fee', kind: 'check', t: 'lease' },
+    { k: 'tires', l: 'Tyres', u: 'kr/year', t: 'both', h: 'Winter/summer sets, change & storage' },
+    { k: 'otherMonthly', l: 'Other', u: 'kr/month', t: 'both', h: 'Parking, charger subscription, etc.' },
+  ]},
+];
+
+function blankDeal(type) {
+  return {
+    id: uid(), type, name: '', months: 36, fuel: 'petrol', consL: '', consKWh: '', link: '', notes: '',
+    monthly: '', firstPayment: '', setupFee: '', mileage: 1500, overage: '', endCost: '', taxIncl: false, serviceIncl: false,
+    price: '', down: '', rate: '', loanTerm: 36, balloon: '', loanSetup: '', aviFee: '', resale: '', featRetain: 40,
+    insurance: '', tax: '', service: '', tires: '', otherMonthly: '',
+    features: {},
+    created: Date.now(), updated: Date.now(),
+  };
+}
+
+/* ---------------- Calculation ---------------- */
+function loanPayment(P, annualRate, n, balloon) {
+  if (n <= 0) return 0;
+  const r = annualRate / 100 / 12;
+  if (r === 0) return (P - balloon) / n;
+  return (P - balloon / Math.pow(1 + r, n)) * r / (1 - Math.pow(1 + r, -n));
+}
+
+// level: 'base' | 'must' | 'all'
+function calc(d, S, level) {
+  const months = Math.max(1, num(d.months));
+  const years = months / 12;
+  const mil = num(S.milPerYear);
+  const lines = [];
+  const warnings = [];
+  const isLease = d.type === 'lease';
+
+  // Features
+  let featCost = 0;
+  for (const f of S.features) {
+    const st = (d.features || {})[f.id] || {};
+    const counts = level === 'all' || (level === 'must' && f.priority === 'must');
+    if (f.priority === 'must' && st.state === 'na') warnings.push(`Must-have "${f.name}" is not available`);
+    if (f.priority === 'must' && !st.state) warnings.push(`Must-have "${f.name}" not specified`);
+    if (counts && st.state === 'opt') featCost += num(st.cost);
+  }
+
+  let payment = 0, info = {};
+  if (isLease) {
+    payment = num(d.monthly) + featCost;
+    lines.push(['Lease fees' + (featCost ? ` (incl. ${kr(featCost)}/mo features)` : ''), payment * months]);
+    if (num(d.firstPayment)) lines.push(['Increased first payment', num(d.firstPayment)]);
+    if (num(d.setupFee)) lines.push(['Setup fee', num(d.setupFee)]);
+    const excess = Math.max(0, mil - num(d.mileage)) * num(d.overage) * years;
+    if (excess) lines.push([`Excess mileage (${Math.round(mil - num(d.mileage))} mil/yr over)`, excess]);
+    if (mil > num(d.mileage) && !num(d.overage)) warnings.push('You drive more than the included mileage but no excess cost is entered');
+    if (num(d.endCost)) lines.push(['Return costs', num(d.endCost)]);
+  } else {
+    const price = num(d.price) + featCost;
+    const down = num(d.down);
+    const financed = Math.max(0, price - down);
+    const term = Math.max(1, num(d.loanTerm));
+    const balloon = num(d.balloon);
+    const r = num(d.rate) / 100 / 12;
+    payment = loanPayment(financed, num(d.rate), term, balloon);
+    let bal = financed, interest = 0;
+    const payMonths = Math.min(months, term);
+    for (let m = 0; m < payMonths; m++) {
+      const i = bal * r;
+      interest += i;
+      bal -= (payment - i);
+    }
+    const resale = num(d.resale) + featCost * num(d.featRetain) / 100;
+    const deduction = interest * num(S.interestDeduction) / 100;
+    const fees = num(d.loanSetup) + num(d.aviFee) * payMonths;
+    const opp = down * (Math.pow(1 + num(S.altReturn) / 100, years) - 1);
+
+    lines.push([`Value loss (${kr(price)} → ${kr(resale)})`, price - resale]);
+    lines.push(['Loan interest', interest]);
+    if (deduction) lines.push([`Ränteavdrag (${num(S.interestDeduction)}%)`, -deduction]);
+    if (fees) lines.push(['Loan fees', fees]);
+    if (opp) lines.push(['Opportunity cost of down payment', opp]);
+
+    info = { price, financed, interest, resale, remaining: months < term ? Math.max(0, bal) : 0, balloon, term };
+    if (price && down < price * 0.2) warnings.push(`Down payment is below the legal 20% minimum (${kr(price * 0.2)})`);
+    if (months < term) warnings.push(`You sell before the loan ends – ${kr(Math.max(0, bal))} left to repay from the sale`);
+    if (!num(d.resale) && num(d.price)) warnings.push('No resale value entered – value loss assumes the car is worth 0');
+  }
+
+  // Running costs
+  const energyPerMil = (d.fuel !== 'electric' ? num(d.consL) * (d.fuel === 'diesel' ? num(S.dieselPrice) : num(S.petrolPrice)) : 0)
+    + ((d.fuel === 'electric' || d.fuel === 'phev') ? num(d.consKWh) * num(S.elPrice) : 0);
+  const energy = energyPerMil * mil * years;
+  if (energy) lines.push([`Fuel / electricity (${kr2(energyPerMil)}/mil)`, energy]);
+  if (num(d.insurance)) lines.push(['Insurance', num(d.insurance) * months]);
+  if (num(d.tax) && !(isLease && d.taxIncl)) lines.push(['Vehicle tax', num(d.tax) * years]);
+  if (num(d.service) && !(isLease && d.serviceIncl)) lines.push(['Service & maintenance', num(d.service) * years]);
+  if (num(d.tires)) lines.push(['Tyres', num(d.tires) * years]);
+  if (num(d.otherMonthly)) lines.push(['Other', num(d.otherMonthly) * months]);
+
+  const total = lines.reduce((s, l) => s + l[1], 0);
+  return { total, perMonth: total / months, perMil: mil ? total / (mil * years) : 0, payment, lines, warnings, featCost, months, info };
+}
+
+/* ---------------- Settings UI ---------------- */
+function fieldHTML(f, value, prefix, hint) {
+  const id = prefix + f.k;
+  if (f.kind === 'check') return `<label class="check"><input type="checkbox" id="${id}" data-k="${f.k}" ${value ? 'checked' : ''}> ${esc(f.l)}</label>`;
+  let input;
+  if (f.kind === 'select') input = `<select id="${id}" data-k="${f.k}">${f.opts.map(([v, t]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  else input = `<input id="${id}" data-k="${f.k}" type="text" ${f.kind === 'text' ? '' : 'inputmode="decimal"'} value="${esc(value)}">`;
+  const h = hint ?? f.h;
+  return `<label class="f" ${f.wide ? 'style="grid-column: 1 / -1"' : ''}>${esc(f.l)}<span class="row">${input}${f.u ? `<span class="unit">${f.u}</span>` : ''}</span>${h ? `<span class="hint">${esc(h)}</span>` : ''}</label>`;
+}
+
+function renderSettings() {
+  const S = state.settings;
+  const sf = document.getElementById('settingsForm');
+  sf.innerHTML = SETTINGS_FIELDS.map(f => fieldHTML(f, S[f.k], 's_')).join('');
+  sf.querySelectorAll('input').forEach(el => el.addEventListener('input', () => { S[el.dataset.k] = el.value; persist(); refresh(); }));
+
+  const fs = document.getElementById('featureSettings');
+  fs.innerHTML = S.features.map((f, i) => `
+    <div class="settings-feat">
+      <input type="text" value="${esc(f.name)}" data-i="${i}" data-p="name" style="padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit">
+      <select data-i="${i}" data-p="priority" style="padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit">
+        <option value="must" ${f.priority === 'must' ? 'selected' : ''}>Must have</option>
+        <option value="maybe" ${f.priority === 'maybe' ? 'selected' : ''}>Maybe</option>
+      </select>
+      <button class="small danger" onclick="removeFeature(${i})">Remove</button>
+    </div>`).join('');
+  fs.querySelectorAll('[data-p]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+    S.features[+el.dataset.i][el.dataset.p] = el.value; persist(); refresh(true);
+  }));
+}
+function addFeature() { state.settings.features.push({ id: uid(), name: 'New feature', priority: 'maybe' }); persist(); renderSettings(); refresh(true); }
+function removeFeature(i) {
+  if (!confirm(`Remove "${state.settings.features[i].name}" from all deals?`)) return;
+  state.settings.features.splice(i, 1); persist(); renderSettings(); refresh(true);
+}
+
+/* ---------------- Comparison table ---------------- */
+const SORTS = [['must', 'TCO (must-haves)'], ['all', 'TCO (fully loaded)'], ['updated', 'Last edited']];
+function renderCompare() {
+  document.getElementById('sortSeg').innerHTML = SORTS.map(([k, t]) => `<button class="${k === sortBy ? 'on' : ''}" onclick="sortBy='${k}';renderCompare()">${t}</button>`).join('');
+  const S = state.settings;
+  const el = document.getElementById('compare');
+  if (!state.deals.length) { el.innerHTML = '<div class="empty">No deals saved yet. Add a lease deal or a purchase above.</div>'; return; }
+  const rows = state.deals.map(d => ({ d, must: calc(d, S, 'must'), all: calc(d, S, 'all') }));
+  if (sortBy === 'updated') rows.sort((a, b) => (b.d.updated || 0) - (a.d.updated || 0));
+  else rows.sort((a, b) => a[sortBy].perMonth - b[sortBy].perMonth);
+  const best = Math.min(...rows.filter(r => !r.must.warnings.some(w => w.startsWith('Must-have'))).map(r => r.must.perMonth));
+  el.innerHTML = `<div style="overflow-x:auto"><table>
+    <thead><tr>
+      <th>Deal</th><th>Type</th><th class="num">Period</th><th class="num">Monthly payment</th>
+      <th class="num">TCO / month<br><span style="text-transform:none;font-weight:400">must-haves</span></th>
+      <th class="num">TCO / month<br><span style="text-transform:none;font-weight:400">fully loaded</span></th>
+      <th class="num">Total TCO<br><span style="text-transform:none;font-weight:400">must-haves</span></th>
+      <th class="num">Cost / mil</th><th>Notes</th><th></th>
+    </tr></thead><tbody>
+    ${rows.map(({ d, must, all }) => `
+      <tr class="${must.perMonth === best ? 'best' : ''}">
+        <td><strong>${esc(d.name || '(unnamed)')}</strong>${d.link ? ` <a href="${esc(d.link)}" target="_blank" rel="noopener">↗</a>` : ''}</td>
+        <td><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span></td>
+        <td class="num">${num(d.months)} mo</td>
+        <td class="num">${kr(must.payment)}</td>
+        <td class="num"><strong>${kr(must.perMonth)}</strong></td>
+        <td class="num">${kr(all.perMonth)}</td>
+        <td class="num">${kr(must.total)}</td>
+        <td class="num">${kr2(must.perMil)}</td>
+        <td>${must.warnings.filter(w => w.startsWith('Must-have')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</td>
+        <td class="actions">
+          <button class="small" onclick="editDeal('${d.id}')">Edit</button>
+          <button class="small" onclick="duplicateDeal('${d.id}')">Copy</button>
+          <button class="small danger" onclick="deleteDeal('${d.id}')">Delete</button>
+        </td>
+      </tr>`).join('')}
+    </tbody></table></div>
+    <div class="hint" style="margin-top:8px">Green row = cheapest deal per month that has all must-have features. Compare TCO per month — deals with different periods are not comparable on total.</div>`;
+}
+
+/* ---------------- Editor ---------------- */
+function newDeal(type) { openEditor(blankDeal(type), true); }
+function editDeal(id) { openEditor(structuredClone(state.deals.find(d => d.id === id)), false); }
+function duplicateDeal(id) {
+  const c = structuredClone(state.deals.find(d => d.id === id));
+  c.id = uid(); c.name = (c.name || 'Deal') + ' (copy)'; c.created = c.updated = Date.now();
+  openEditor(c, true);
+}
+function deleteDeal(id) {
+  const d = state.deals.find(x => x.id === id);
+  if (!confirm(`Delete "${d.name || 'unnamed deal'}"?`)) return;
+  state.deals = state.deals.filter(x => x.id !== id); persist();
+  if (draft && draft.id === id) closeEditor(true);
+  renderCompare();
+}
+
+function openEditor(deal, dirty) {
+  if (draft && draftDirty && !confirm('Discard unsaved changes to the current deal?')) return;
+  draft = deal; draftDirty = dirty;
+  document.getElementById('editorWrap').hidden = false;
+  renderEditor();
+  document.getElementById('editorWrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function closeEditor(force) {
+  if (!force && draftDirty && !confirm('Discard unsaved changes?')) return;
+  draft = null; draftDirty = false;
+  document.getElementById('editorWrap').hidden = true;
+}
+function saveDraft() {
+  draft.updated = Date.now();
+  const i = state.deals.findIndex(d => d.id === draft.id);
+  if (i >= 0) state.deals[i] = structuredClone(draft); else state.deals.push(structuredClone(draft));
+  persist(); draftDirty = false; updateDirty(); renderCompare();
+}
+function updateDirty() { document.getElementById('dirty').textContent = draftDirty ? '● Unsaved changes' : ''; }
+
+function renderEditor() {
+  const d = draft, isLease = d.type === 'lease';
+  document.getElementById('editorTitle').innerHTML = `<span class="tag ${d.type}">${isLease ? 'Private lease' : 'Purchase with loan'}</span> ${esc(d.name || 'New deal')}`;
+  let html = '';
+  for (const sec of DEAL_SECTIONS) {
+    const fields = sec.fields.filter(f => (f.t === 'both' || f.t === d.type) && (!f.show || f.show(d)));
+    if (!fields.length) continue;
+    html += `<h3>${sec.title}</h3><div class="grid">`;
+    for (const f of fields) html += fieldHTML(f, d[f.k], 'd_', isLease ? (f.hLease ?? f.h) : (f.hLoan ?? f.h));
+    html += `</div>`;
+  }
+  // Features
+  html += `<h3>Optional features</h3><div class="hint" style="margin-bottom:6px">${isLease ? 'Premium added to the monthly fee.' : 'Price of the option, added to the purchase price (and financed).'}</div>`;
+  html += state.settings.features.map(f => {
+    const st = d.features[f.id] || {};
+    return `<div class="feat">
+      <div>${esc(f.name)} <span class="tag ${f.priority}">${f.priority === 'must' ? 'must have' : 'maybe'}</span></div>
+      <select data-feat="${f.id}" data-p="state">
+        <option value="" ${!st.state ? 'selected' : ''}>— not specified —</option>
+        <option value="std" ${st.state === 'std' ? 'selected' : ''}>Standard (included)</option>
+        <option value="opt" ${st.state === 'opt' ? 'selected' : ''}>Option, costs extra</option>
+        <option value="na" ${st.state === 'na' ? 'selected' : ''}>Not available</option>
+      </select>
+      <div class="row" style="display:flex;align-items:center;gap:6px">
+        <input type="text" inputmode="decimal" data-feat="${f.id}" data-p="cost" value="${esc(st.cost ?? '')}" ${st.state === 'opt' ? '' : 'disabled'} placeholder="0">
+        <span class="unit hint">${isLease ? 'kr/mo' : 'kr'}</span>
+      </div>
+    </div>`;
+  }).join('') || '<div class="hint">No features defined – add some under "My assumptions".</div>';
+  html += `<h3>Notes</h3><textarea data-k="notes" rows="3" placeholder="Delivery time, colour, dealer contact…">${esc(d.notes)}</textarea>`;
+
+  const form = document.getElementById('editorForm');
+  form.innerHTML = html;
+  form.querySelectorAll('[data-k]').forEach(el => {
+    const ev = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      d[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
+      draftDirty = true; updateDirty();
+      if (el.dataset.k === 'fuel') renderEditor();
+      else if (el.dataset.k === 'name') document.getElementById('editorTitle').innerHTML = `<span class="tag ${d.type}">${isLease ? 'Private lease' : 'Purchase with loan'}</span> ${esc(d.name || 'New deal')}`;
+      renderResult();
+    });
+  });
+  form.querySelectorAll('[data-feat]').forEach(el => {
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const st = d.features[el.dataset.feat] = d.features[el.dataset.feat] || {};
+      st[el.dataset.p] = el.value;
+      draftDirty = true; updateDirty();
+      if (el.dataset.p === 'state') renderEditor(); else renderResult();
+    });
+  });
+  updateDirty();
+  renderResult();
+}
+
+function renderResult() {
+  const S = state.settings, d = draft;
+  const base = calc(d, S, 'base'), must = calc(d, S, 'must'), all = calc(d, S, 'all');
+  const lvl = (lbl, r, main) => `<div class="level ${main ? 'main' : ''}"><div class="lbl">${lbl}</div><div class="big">${kr(r.perMonth)}</div><div class="sub">per month · ${kr(r.total)} total</div></div>`;
+  let extra = '';
+  if (d.type === 'loan') {
+    const i = must.info;
+    extra = `<table class="breakdown" style="margin-top:12px;font-size:12px">
+      <tr><td class="muted">Loan amount</td><td class="num">${kr(i.financed)}</td></tr>
+      <tr><td class="muted">Monthly loan payment (excl. avi)</td><td class="num">${kr(must.payment)}</td></tr>
+      ${i.balloon ? `<tr><td class="muted">Balloon due after ${i.term} months</td><td class="num">${kr(i.balloon)}</td></tr>` : ''}
+      ${i.remaining ? `<tr><td class="muted">Debt left when you sell</td><td class="num">${kr(i.remaining)}</td></tr>` : ''}
+      <tr><td class="muted">Your cash back at sale (resale − remaining debt)</td><td class="num">${kr(i.resale - i.remaining)}</td></tr>
+    </table>`;
+  }
+  const warns = must.warnings;
+  document.getElementById('result').innerHTML = `
+    <h2>Total cost of ownership</h2>
+    <div class="levels">${lvl('Base car', base)}${lvl('+ must-haves', must, true)}${lvl('Fully loaded', all)}</div>
+    <table class="breakdown">
+      <tr><th>Breakdown (with must-haves)</th><th class="num">${must.months} months</th></tr>
+      ${must.lines.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="num ${v < 0 ? 'neg' : ''}">${kr(v)}</td></tr>`).join('')}
+      <tr class="total"><td>Total</td><td class="num">${kr(must.total)}</td></tr>
+    </table>
+    <div class="muted" style="font-size:12px;margin-top:6px">${kr2(must.perMil)} per mil at ${num(S.milPerYear).toLocaleString('sv-SE')} mil/year</div>
+    ${extra}
+    ${warns.length ? `<div class="warnbox">${warns.map(w => `<div>⚠ ${esc(w)}</div>`).join('')}</div>` : ''}`;
+}
+
+/* ---------------- Import / export ---------------- */
+function exportData() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `car-tco-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+function importData(input) {
+  const file = input.files[0]; if (!file) return;
+  file.text().then(t => {
+    const s = JSON.parse(t);
+    if (!s.settings || !Array.isArray(s.deals)) throw new Error('Not a car TCO export');
+    const replace = confirm(`Import ${s.deals.length} deal(s).\n\nOK = replace everything (incl. settings)\nCancel = merge deals into the current list`);
+    if (replace) state = { settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: s.deals };
+    else {
+      const ids = new Set(state.deals.map(d => d.id));
+      s.deals.forEach(d => { if (ids.has(d.id)) d.id = uid(); state.deals.push(d); });
+      const fids = new Set(state.settings.features.map(f => f.id));
+      s.settings.features.forEach(f => { if (!fids.has(f.id)) state.settings.features.push(f); });
+    }
+    persist(); renderSettings(); refresh(true);
+  }).catch(e => alert('Import failed: ' + e.message)).finally(() => input.value = '');
+}
+
+/* ---------------- Boot ---------------- */
+function refresh(rerenderEditor) {
+  renderCompare();
+  if (draft) rerenderEditor ? renderEditor() : renderResult();
+}
+renderSettings();
+renderCompare();
+if (!state.deals.length) document.getElementById('settingsBox').open = true;
+</script>
+</body>
+</html>
