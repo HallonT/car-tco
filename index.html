@@ -530,7 +530,8 @@ function importData(input) {
   file.text().then(t => {
     const s = JSON.parse(t);
     if (!s.settings || !Array.isArray(s.deals)) throw new Error('Not a car TCO export');
-    const replace = confirm(`Import ${s.deals.length} deal(s).\n\nOK = replace everything (incl. settings)\nCancel = merge deals into the current list`);
+    // Files marked mergeOnly (e.g. researched deal lists) are always added, never replace your data
+    const replace = s.mergeOnly ? false : confirm(`Import ${s.deals.length} deal(s).\n\nOK = replace everything (incl. settings)\nCancel = merge deals into the current list`);
     if (replace) state = { settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: s.deals };
     else {
       const ids = new Set(state.deals.map(d => d.id));
@@ -539,6 +540,7 @@ function importData(input) {
       s.settings.features.forEach(f => { if (!fids.has(f.id)) state.settings.features.push(f); });
     }
     persist(); renderSettings(); refresh(true);
+    if (s.mergeOnly) alert(`Added ${s.deals.length} deal(s).`);
   }).catch(e => alert('Import failed: ' + e.message)).finally(() => input.value = '');
 }
 
