@@ -176,8 +176,8 @@ const DEAL_SECTIONS = [
     { k: 'name', l: 'Name', kind: 'text', t: 'both', h: 'e.g. "Volvo XC40 B4 – dealer X"', wide: true },
     { k: 'months', l: 'Period', u: 'months', t: 'both', hLease: 'Lease term', hLoan: 'How long you plan to keep the car' },
     { k: 'fuel', l: 'Fuel type', kind: 'select', t: 'both', opts: [['petrol', 'Petrol'], ['diesel', 'Diesel'], ['electric', 'Electric'], ['phev', 'Plug-in hybrid']] },
-    { k: 'consL', l: 'Fuel consumption', u: 'l/mil', t: 'both', show: d => d.fuel !== 'electric', h: 'Real-world, e.g. 0.65' },
-    { k: 'consKWh', l: 'Electricity consumption', u: 'kWh/mil', t: 'both', show: d => d.fuel === 'electric' || d.fuel === 'phev', h: 'Real-world incl. charging loss, e.g. 2.0' },
+    { k: 'consL', l: 'Fuel consumption', u: 'l/mil', t: 'both', show: d => d.fuel !== 'electric', h: 'Per mil (10 km) – 6.5 l/100 km = 0.65 l/mil' },
+    { k: 'consKWh', l: 'Electricity consumption', u: 'kWh/mil', t: 'both', show: d => d.fuel === 'electric' || d.fuel === 'phev', h: 'Per mil (10 km), incl. charging loss – 20 kWh/100 km = 2.0 kWh/mil' },
     { k: 'link', l: 'Link to offer', kind: 'text', t: 'both' },
   ]},
   { title: 'Leasing terms', fields: [
@@ -293,6 +293,10 @@ function calc(d, S, level) {
   }
 
   // Running costs
+  // Catch consumption entered per 100 km instead of per mil (10 km)
+  const fmt = n => n.toLocaleString('sv-SE', { maximumFractionDigits: 2 });
+  if (d.fuel !== 'electric' && num(d.consL) > 2) warnings.push(`Unit check: ${fmt(num(d.consL))} l/mil is very high – is it l/100 km? 1 mil = 10 km, so that would be ${fmt(num(d.consL) / 10)} l/mil`);
+  if ((d.fuel === 'electric' || d.fuel === 'phev') && num(d.consKWh) > 5) warnings.push(`Unit check: ${fmt(num(d.consKWh))} kWh/mil is very high – is it kWh/100 km? 1 mil = 10 km, so that would be ${fmt(num(d.consKWh) / 10)} kWh/mil`);
   const energyPerMil = (d.fuel !== 'electric' ? num(d.consL) * (d.fuel === 'diesel' ? num(S.dieselPrice) : num(S.petrolPrice)) : 0)
     + ((d.fuel === 'electric' || d.fuel === 'phev') ? num(d.consKWh) * num(S.elPrice) : 0);
   const energy = energyPerMil * mil * years;
@@ -373,7 +377,7 @@ function renderCompare() {
         <td class="num">${kr(all.perMonth)}</td>
         <td class="num">${kr(must.total)}</td>
         <td class="num">${kr2(must.perMil)}</td>
-        <td>${must.warnings.filter(w => w.startsWith('Must-have')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</td>
+        <td>${must.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</td>
         <td class="actions">
           <button class="small" onclick="editDeal('${d.id}')">Edit</button>
           <button class="small" onclick="duplicateDeal('${d.id}')">Copy</button>
