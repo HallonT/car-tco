@@ -193,10 +193,10 @@ const DEAL_SECTIONS = [
     { k: 'down', l: 'Down payment', t: 'loan', unitKey: 'downMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'Kontantinsats – min 20% by law. In % it follows the price incl. chosen features.' },
     { k: 'rate', l: 'Interest rate', u: '%', t: 'loan', h: 'Nominal rate' },
     { k: 'loanTerm', l: 'Loan term', u: 'months', t: 'loan' },
-    { k: 'balloon', l: 'Balloon / residual debt', u: 'kr', t: 'loan', h: 'Restskuld at end of loan term (0 = fully amortised)' },
+    { k: 'balloon', l: 'Balloon / residual debt', t: 'loan', unitKey: 'balloonMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'Restskuld at end of loan term (0 = fully amortised). In % it follows the price incl. chosen features.' },
     { k: 'loanSetup', l: 'Loan setup fee', u: 'kr', t: 'loan' },
     { k: 'aviFee', l: 'Monthly invoice fee', u: 'kr/month', t: 'loan', h: 'Aviavgift' },
-    { k: 'resale', l: 'Estimated resale value', u: 'kr', t: 'loan', h: 'At end of your period, base car without the features below' },
+    { k: 'resale', l: 'Estimated resale value', t: 'loan', unitKey: 'resaleMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'At end of your period, base car without the features below. In % it is of the base price.' },
     { k: 'featRetain', l: 'Feature value retained at resale', u: '%', t: 'loan', h: 'Share of option prices you get back when selling' },
   ]},
   { title: 'Running costs', fields: [
@@ -210,11 +210,13 @@ const DEAL_SECTIONS = [
   ]},
 ];
 
+const ALL_DEAL_FIELDS = DEAL_SECTIONS.flatMap(s => s.fields);
+
 function blankDeal(type) {
   return {
     id: uid(), type, name: '', months: 36, fuel: 'petrol', consL: '', consKWh: '', link: '', notes: '',
     monthly: '', firstPayment: '', setupFee: '', mileage: 1500, overage: '', endCost: '', taxIncl: false, serviceIncl: false,
-    price: '', down: '', downMode: 'kr', rate: '', loanTerm: 36, balloon: '', loanSetup: '', aviFee: '', resale: '', featRetain: 40,
+    price: '', down: '', downMode: 'kr', rate: '', loanTerm: 36, balloon: '', balloonMode: 'kr', loanSetup: '', aviFee: '', resale: '', resaleMode: 'kr', featRetain: 40,
     insurance: '', tax: '', service: '', tires: '', otherMonthly: '',
     features: {},
     created: Date.now(), updated: Date.now(),
@@ -263,7 +265,7 @@ function calc(d, S, level) {
     const down = d.downMode === 'pct' ? price * num(d.down) / 100 : num(d.down);
     const financed = Math.max(0, price - down);
     const term = Math.max(1, num(d.loanTerm));
-    const balloon = num(d.balloon);
+    const balloon = d.balloonMode === 'pct' ? price * num(d.balloon) / 100 : num(d.balloon);
     const r = num(d.rate) / 100 / 12;
     payment = loanPayment(financed, num(d.rate), term, balloon);
     let bal = financed, interest = 0;
@@ -273,7 +275,7 @@ function calc(d, S, level) {
       interest += i;
       bal -= (payment - i);
     }
-    const resale = num(d.resale) + featCost * num(d.featRetain) / 100;
+    const resale = (d.resaleMode === 'pct' ? num(d.price) * num(d.resale) / 100 : num(d.resale)) + featCost * num(d.featRetain) / 100;
     const deduction = interest * num(S.interestDeduction) / 100;
     const fees = num(d.loanSetup) + num(d.aviFee) * payMonths;
     const opp = down * (Math.pow(1 + num(S.altReturn) / 100, years) - 1);
@@ -454,11 +456,12 @@ function renderEditor() {
   form.querySelectorAll('[data-k]').forEach(el => {
     const ev = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
     el.addEventListener(ev, () => {
-      if (el.dataset.k === 'downMode') {
-        // Convert the current value so the down payment stays the same
-        const p = num(d.price);
-        if (p && d.down !== '') d.down = String(el.value === 'pct' ? Math.round(num(d.down) / p * 1000) / 10 : Math.round(p * num(d.down) / 100));
-        d.downMode = el.value; draftDirty = true; renderEditor(); return;
+      const unitField = ALL_DEAL_FIELDS.find(f => f.unitKey === el.dataset.k);
+      if (unitField) {
+        // Convert the current value so the amount stays the same when switching kr <-> %
+        const p = num(d.price), k = unitField.k;
+        if (p && d[k] !== '' && d[k] !== undefined) d[k] = String(el.value === 'pct' ? Math.round(num(d[k]) / p * 1000) / 10 : Math.round(p * num(d[k]) / 100));
+        d[unitField.unitKey] = el.value; draftDirty = true; renderEditor(); return;
       }
       d[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
       draftDirty = true; updateDirty();
