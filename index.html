@@ -11,6 +11,7 @@
     --warn: #a15c00; --warn-soft: #fff4e0; --bad: #b42318;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
   header { padding: 18px 24px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   header h1 { font-size: 18px; margin: 0; flex: 1; }
@@ -71,6 +72,13 @@
   .actions { white-space: nowrap; }
   .dirty { font-size: 12px; color: var(--warn); font-weight: 500; }
   a { color: var(--accent); }
+  dialog { border: 0; border-radius: 12px; padding: 22px 24px; max-width: 420px; width: calc(100% - 32px); box-shadow: 0 20px 60px rgba(0,0,0,.25); color: var(--text); }
+  dialog::backdrop { background: rgba(20, 24, 33, .45); }
+  dialog h2 { margin: 0 0 8px; font-size: 17px; }
+  dialog p { margin: 0 0 16px; color: var(--muted); }
+  dialog .btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  button.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+  button.danger-solid:hover { filter: brightness(1.1); }
 </style>
 </head>
 <body>
@@ -100,6 +108,7 @@
       <span style="flex:1"></span>
       <span class="muted" style="font-weight:400;font-size:12px">Sort by</span>
       <span class="seg" id="sortSeg"></span>
+      <button class="small danger" id="clearAllBtn" onclick="openClearAll()">Clear all</button>
     </h2>
     <div id="compare"></div>
   </div>
@@ -117,6 +126,16 @@
     <div class="card sticky" id="result"></div>
   </div>
 </main>
+
+<dialog id="clearDialog">
+  <h2>Delete all deals?</h2>
+  <p id="clearText"></p>
+  <div class="btns">
+    <button onclick="clearDialog.close()">Cancel</button>
+    <button onclick="exportData()">Export backup first</button>
+    <button class="danger-solid" onclick="clearAll()">Delete all</button>
+  </div>
+</dialog>
 
 <script>
 /* ---------------- Helpers ---------------- */
@@ -368,6 +387,7 @@ function renderCompare() {
   document.getElementById('sortSeg').innerHTML = SORTS.map(([k, t]) => `<button class="${k === sortBy ? 'on' : ''}" onclick="sortBy='${k}';renderCompare()">${t}</button>`).join('');
   const S = state.settings;
   const el = document.getElementById('compare');
+  document.getElementById('clearAllBtn').hidden = !state.deals.length;
   if (!state.deals.length) { el.innerHTML = '<div class="empty">No deals saved yet. Add a lease deal or a purchase above.</div>'; return; }
   const rows = state.deals.map(d => ({ d, must: calc(d, S, 'must'), all: calc(d, S, 'all') }));
   if (sortBy === 'updated') rows.sort((a, b) => (b.d.updated || 0) - (a.d.updated || 0));
@@ -549,6 +569,21 @@ function renderResult() {
     <div class="muted" style="font-size:12px;margin-top:6px">${kr2(must.perMil)} per mil at ${num(S.milPerYear).toLocaleString('sv-SE')} mil/year</div>
     ${extra}
     ${warns.length ? `<div class="warnbox">${warns.map(w => `<div>⚠ ${esc(w)}</div>`).join('')}</div>` : ''}`;
+}
+
+/* ---------------- Clear all ---------------- */
+const clearDialog = document.getElementById('clearDialog');
+function openClearAll() {
+  const n = state.deals.length;
+  document.getElementById('clearText').textContent =
+    `This permanently removes all ${n} saved deal${n === 1 ? '' : 's'} from this browser. Your assumptions and feature list are kept. This cannot be undone – export a backup first if you might want them back.`;
+  clearDialog.showModal();
+}
+function clearAll() {
+  state.deals = []; persist();
+  if (draft) closeEditor(true);
+  clearDialog.close();
+  renderCompare();
 }
 
 /* ---------------- Import / export ---------------- */
