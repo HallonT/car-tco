@@ -277,7 +277,6 @@ function calc(d, S, level) {
     if (num(d.setupFee)) lines.push(['Setup fee', num(d.setupFee)]);
     const excess = Math.max(0, mil - num(d.mileage)) * num(d.overage) * years;
     if (excess) lines.push([`Excess mileage (${Math.round(mil - num(d.mileage))} mil/yr over)`, excess]);
-    if (mil > num(d.mileage) && !num(d.overage)) warnings.push('You drive more than the included mileage but no excess cost is entered');
     if (num(d.endCost)) lines.push(['Return costs', num(d.endCost)]);
   } else {
     const price = num(d.price) + featCost;
@@ -326,6 +325,14 @@ function calc(d, S, level) {
   if (num(d.service) && !(isLease && d.serviceIncl)) lines.push(['Service & maintenance', num(d.service) * years]);
   if (num(d.tires)) lines.push(['Tyres', num(d.tires) * years]);
   if (num(d.otherMonthly)) lines.push(['Other', num(d.otherMonthly) * months]);
+
+  // Inputs that are still empty – the TCO is incomplete until they are filled in
+  const missing = [];
+  if (d.insurance === '' || d.insurance === undefined) missing.push('insurance');
+  if (d.tires === '' || d.tires === undefined) missing.push('tyres');
+  if (!(isLease && d.serviceIncl) && (d.service === '' || d.service === undefined)) missing.push('service');
+  if (isLease && mil > num(d.mileage) && (d.overage === '' || d.overage === undefined)) missing.push(`excess mileage cost (you drive ${Math.round(mil - num(d.mileage))} mil/yr over)`);
+  if (missing.length) warnings.push('Missing: ' + missing.join(', '));
 
   const total = lines.reduce((s, l) => s + l[1], 0);
   return { total, perMonth: total / months, perMil: mil ? total / (mil * years) : 0, payment, lines, warnings, featCost, months, info };
@@ -392,7 +399,7 @@ function renderCompare() {
   const rows = state.deals.map(d => ({ d, must: calc(d, S, 'must'), all: calc(d, S, 'all') }));
   if (sortBy === 'updated') rows.sort((a, b) => (b.d.updated || 0) - (a.d.updated || 0));
   else rows.sort((a, b) => a[sortBy].perMonth - b[sortBy].perMonth);
-  const best = Math.min(...rows.filter(r => !r.must.warnings.some(w => w.startsWith('Must-have'))).map(r => r.must.perMonth));
+  const best = Math.min(...rows.filter(r => !r.must.warnings.some(w => w.startsWith('Must-have') || w.startsWith('Missing'))).map(r => r.must.perMonth));
   el.innerHTML = `<div style="overflow-x:auto"><table>
     <thead><tr>
       <th>Deal</th><th>Type</th><th class="num">Period</th><th class="num">Monthly payment<br><span style="text-transform:none;font-weight:400">to lessor / bank</span></th>
@@ -411,7 +418,7 @@ function renderCompare() {
         <td class="num">${kr(all.perMonth)}</td>
         <td class="num">${kr(must.total)}</td>
         <td class="num">${kr2(must.perMil)}</td>
-        <td>${must.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
+        <td>${must.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check') || w.startsWith('Missing')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
         <td class="actions">
           <button class="small" onclick="editDeal('${d.id}')">Edit</button>
           <button class="small" onclick="duplicateDeal('${d.id}')">Copy</button>
@@ -419,7 +426,7 @@ function renderCompare() {
         </td>
       </tr>`).join('')}
     </tbody></table></div>
-    <div class="hint" style="margin-top:8px">Green row = cheapest deal per month that has all must-have features. Compare TCO per month — deals with different periods are not comparable on total.</div>`;
+    <div class="hint" style="margin-top:8px">Green row = cheapest complete deal (all must-haves, nothing missing). Compare TCO per month — deals with different periods are not comparable on total.</div>`;
 }
 
 /* ---------------- Editor ---------------- */
