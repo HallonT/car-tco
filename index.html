@@ -286,7 +286,8 @@ function calc(d, S, level) {
     if (fees) lines.push(['Loan fees', fees]);
     if (opp) lines.push(['Opportunity cost of down payment', opp]);
 
-    info = { price, down, financed, interest, resale, remaining: months < term ? Math.max(0, bal) : 0, balloon, term };
+    const amortPerMonth = payMonths ? (payment * payMonths - interest) / payMonths : 0;
+    info = { price, down, amortPerMonth, financed, interest, resale, remaining: months <= term ? Math.max(0, bal) : 0, balloon, term };
     if (price && down < price * 0.2) warnings.push(`Down payment is below the legal 20% minimum (${kr(price * 0.2)})`);
     if (months < term) warnings.push(`You sell before the loan ends – ${kr(Math.max(0, bal))} left to repay from the sale`);
     if (!num(d.resale) && num(d.price)) warnings.push('No resale value entered – value loss assumes the car is worth 0');
@@ -310,6 +311,19 @@ function calc(d, S, level) {
   const total = lines.reduce((s, l) => s + l[1], 0);
   return { total, perMonth: total / months, perMil: mil ? total / (mil * years) : 0, payment, lines, warnings, featCost, months, info };
 }
+
+// Lease vs loan: the resale value at which buying costs the same per month as the chosen lease.
+// TCO falls 1:1 with resale value, so break-even = current resale + total difference.
+function breakEven(d, S) {
+  if (d.type !== 'loan' || !d.compareWith) return null;
+  const lease = state.deals.find(x => x.id === d.compareWith && x.type === 'lease');
+  if (!lease) return null;
+  const loan = calc(d, S, 'must'), ls = calc(lease, S, 'must');
+  const resale = loan.info.resale + (loan.perMonth - ls.perMonth) * loan.months;
+  return { lease, leasePerMonth: ls.perMonth, loanPerMonth: loan.perMonth, resale, pct: loan.info.price ? resale / loan.info.price * 100 : 0,
+           currentPct: loan.info.price ? loan.info.resale / loan.info.price * 100 : 0, months: loan.months };
+}
+const pct1 = n => n.toLocaleString('sv-SE', { maximumFractionDigits: 0 }) + ' %';
 
 /* ---------------- Settings UI ---------------- */
 function fieldHTML(f, value, prefix, hint, obj) {
@@ -361,7 +375,7 @@ function renderCompare() {
   const best = Math.min(...rows.filter(r => !r.must.warnings.some(w => w.startsWith('Must-have'))).map(r => r.must.perMonth));
   el.innerHTML = `<div style="overflow-x:auto"><table>
     <thead><tr>
-      <th>Deal</th><th>Type</th><th class="num">Period</th><th class="num">Monthly payment</th>
+      <th>Deal</th><th>Type</th><th class="num">Period</th><th class="num">Monthly payment<br><span style="text-transform:none;font-weight:400">to lessor / bank</span></th>
       <th class="num">TCO / month<br><span style="text-transform:none;font-weight:400">must-haves</span></th>
       <th class="num">TCO / month<br><span style="text-transform:none;font-weight:400">fully loaded</span></th>
       <th class="num">Total TCO<br><span style="text-transform:none;font-weight:400">must-haves</span></th>
@@ -372,12 +386,12 @@ function renderCompare() {
         <td><strong>${esc(d.name || '(unnamed)')}</strong>${d.link ? ` <a href="${esc(d.link)}" target="_blank" rel="noopener">↗</a>` : ''}</td>
         <td><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span></td>
         <td class="num">${num(d.months)} mo</td>
-        <td class="num">${kr(must.payment)}</td>
+        <td class="num">${kr(must.payment)}${d.type === 'loan' ? `<div class="muted" style="font-size:11px">of which ${kr(must.info.amortPerMonth)} repays debt</div>` : ''}</td>
         <td class="num"><strong>${kr(must.perMonth)}</strong></td>
         <td class="num">${kr(all.perMonth)}</td>
         <td class="num">${kr(must.total)}</td>
         <td class="num">${kr2(must.perMil)}</td>
-        <td>${must.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</td>
+        <td>${must.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
         <td class="actions">
           <button class="small" onclick="editDeal('${d.id}')">Edit</button>
           <button class="small" onclick="duplicateDeal('${d.id}')">Copy</button>
@@ -434,6 +448,12 @@ function renderEditor() {
     html += `<h3>${sec.title}</h3><div class="grid">`;
     for (const f of fields) html += fieldHTML(f, d[f.k], 'd_', isLease ? (f.hLease ?? f.h) : (f.hLoan ?? f.h), d);
     html += `</div>`;
+  }
+  if (!isLease) {
+    const leases = state.deals.filter(x => x.type === 'lease');
+    html += `<h3>Compare with a lease</h3><label class="f" style="max-width:420px">Lease deal for the same car<span class="row"><select data-k="compareWith">
+      <option value="">— none —</option>${leases.map(x => `<option value="${x.id}" ${x.id === d.compareWith ? 'selected' : ''}>${esc(x.name || '(unnamed)')}</option>`).join('')}
+      </select></span><span class="hint">Shows the resale value at which buying is cheaper than leasing.${leases.length ? '' : ' Save a lease deal first.'}</span></label>`;
   }
   // Features
   html += `<h3>Optional features</h3><div class="hint" style="margin-bottom:6px">${isLease ? 'Premium added to the monthly fee.' : 'Price of the option, added to the purchase price (and financed).'}</div>`;
@@ -497,10 +517,22 @@ function renderResult() {
       <tr><td class="muted">Down payment</td><td class="num">${kr(i.down)}${i.price ? ` (${(i.down / i.price * 100).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} %)` : ''}</td></tr>
       <tr><td class="muted">Loan amount</td><td class="num">${kr(i.financed)}</td></tr>
       <tr><td class="muted">Monthly loan payment (excl. avi)</td><td class="num">${kr(must.payment)}</td></tr>
+      <tr><td class="muted">  of which interest (avg.)</td><td class="num">${kr(must.payment - i.amortPerMonth)}</td></tr>
+      <tr><td class="muted">  of which repaying the loan (avg.)</td><td class="num">${kr(i.amortPerMonth)}</td></tr>
       ${i.balloon ? `<tr><td class="muted">Balloon due after ${i.term} months</td><td class="num">${kr(i.balloon)}</td></tr>` : ''}
       ${i.remaining ? `<tr><td class="muted">Debt left when you sell</td><td class="num">${kr(i.remaining)}</td></tr>` : ''}
       <tr><td class="muted">Your cash back at sale (resale − remaining debt)</td><td class="num">${kr(i.resale - i.remaining)}</td></tr>
-    </table>`;
+    </table>
+    <div class="hint" style="margin-top:6px">The loan payment can be higher than the TCO: repaying the loan builds up value in the car that you get back when you sell it. TCO only counts what you lose – value loss, interest, fees and running costs.</div>`;
+  }
+  const be = breakEven(d, S);
+  if (be) {
+    const better = be.loanPerMonth < be.leasePerMonth;
+    extra += `<div class="${better ? 'level main' : 'level'}" style="margin-top:12px">
+      <div class="lbl">Buy vs lease: ${esc(be.lease.name || 'lease')}</div>
+      <div style="font-size:13px;margin:4px 0">Lease ${kr(be.leasePerMonth)}/mo · buy ${kr(be.loanPerMonth)}/mo → <strong>${better ? 'buying' : 'leasing'} is ${kr(Math.abs(be.leasePerMonth - be.loanPerMonth))}/mo cheaper</strong></div>
+      <div class="sub">Buying wins if the car is worth more than <strong>${kr(be.resale)}</strong> (${pct1(be.pct)} of price) after ${be.months} months. You assume ${kr(must.info.resale)} (${pct1(be.currentPct)}).</div>
+    </div>`;
   }
   const warns = must.warnings;
   document.getElementById('result').innerHTML = `
