@@ -68,7 +68,8 @@
   .filter button { padding: 3px 10px; font-size: 12px; border-radius: 99px; }
   .filter button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .incl { display: flex; flex-wrap: wrap; gap: 4px; min-width: 110px; }
-  .incl .tag { white-space: nowrap; background: #eef0f3; color: var(--text); }
+  .incl .tag { white-space: nowrap; }
+  .incl .tag.has { background: #eef0f3; color: var(--text); }
   .seg button.on { background: var(--accent); color: #fff; }
   details summary { cursor: pointer; font-weight: 600; font-size: 15px; }
   details[open] summary { margin-bottom: 12px; }
@@ -84,6 +85,45 @@
   dialog .btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
   button.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
   button.danger-solid:hover { filter: brightness(1.1); }
+
+  .more { display: none; }
+  /* Phones: each deal becomes a card instead of a table row; tap it for details */
+  @media (max-width: 760px) {
+    header { padding: 12px 14px; gap: 8px; }
+    header h1 { flex: 1 0 100%; }
+    main { padding: 12px 10px 40px; gap: 12px; }
+    .card { padding: 14px 12px; }
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .sticky { position: static; }
+    /* iOS zooms in on fields with text smaller than 16px */
+    input, select, textarea, label.f input, label.f select, .feat input, .feat select { font-size: 16px !important; }
+    .settings-feat { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .settings-feat input { min-width: 0; }
+    .feat { grid-template-columns: minmax(0, 1fr) 110px; }
+    .feat > :first-child { grid-column: 1 / -1; }
+    .deals, .deals tbody { display: block; }
+    .deals thead { display: none; }
+    .deals tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+    .deals tr.best { background: var(--good-soft); border-color: var(--good); }
+    .deals tr.best td { background: none; }
+    .deals td { display: block; border: 0; padding: 0; min-width: 0 !important; }
+    .deals td:empty { display: none; }
+    .deals .c-name { grid-column: 1; grid-row: 1; font-size: 15px; }
+    .deals .c-tco { grid-column: 2; grid-row: 1; font-size: 17px; }
+    .deals .c-tco::after { content: '/mo'; font-size: 12px; color: var(--muted); }
+    .deals .c-tags { grid-column: 1; grid-row: 2; }
+    .deals .c-vs { grid-column: 2; grid-row: 2; font-weight: 600; }
+    .deals .c-pay, .deals .c-total, .deals .c-period, .deals .c-mil { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 12px; font-size: 12px; text-align: right; }
+    .deals .c-pay { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+    .deals td[data-l]::before { content: attr(data-l); color: var(--muted); text-align: left; }
+    .deals .c-notes { grid-column: 1 / -1; }
+    .deals .actions { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 6px; }
+    .deals tr { cursor: pointer; }
+    .deals .more { display: inline-block; border: 0; background: none; padding: 0 6px 0 0; color: var(--muted); font-size: 13px; }
+    .deals tr.open .more { transform: rotate(90deg); padding: 0 0 6px; }
+    .deals tr:not(.open) .c-total, .deals tr:not(.open) .c-period, .deals tr:not(.open) .c-mil, .deals tr:not(.open) .actions { display: none; }
+    .deals .actions button { flex: 1; padding: 8px; font-size: 13px; }
+  }
 </style>
 </head>
 <body>
@@ -430,6 +470,11 @@ function toggleFilter(i) {
   filterFeats.has(id) ? filterFeats.delete(id) : filterFeats.add(id);
   renderCompare();
 }
+// Phone layout: tapping a card shows its details and buttons (no effect on the table layout)
+function toggleRow(tr, e) {
+  if (e.target.closest('a, button:not(.more)')) return;
+  tr.querySelector('.more').setAttribute('aria-expanded', tr.classList.toggle('open'));
+}
 function renderCompare() {
   document.getElementById('sortSeg').innerHTML = SORTS.map(([k, t]) => `<button class="${k === sortBy ? 'on' : ''}" onclick="sortBy='${k}';renderCompare()">${t}</button>`).join('');
   const S = state.settings;
@@ -451,9 +496,9 @@ function renderCompare() {
     return diff === 0 ? '<span class="muted">cheapest</span>' : (diff > 0 ? '+' : '−') + kr(Math.abs(diff));
   };
   const sub = t => `<br><span style="text-transform:none;font-weight:400">${t}</span>`;
-  el.innerHTML = `${filterBar}<div style="overflow-x:auto"><table>
+  el.innerHTML = `${filterBar}<div style="overflow-x:auto"><table class="deals">
     <thead><tr>
-      <th>Deal</th><th>Type</th><th>Includes</th>
+      <th>Deal</th><th>Type / includes</th>
       <th class="num">TCO${sub('per month')}</th>
       <th class="num">Vs cheapest${sub('per month')}</th>
       <th class="num">Monthly payment${sub('to lessor / bank')}</th>
@@ -461,17 +506,16 @@ function renderCompare() {
       <th class="num">Cost / mil</th><th>Notes</th><th></th>
     </tr></thead><tbody>
     ${rows.map(({ d, r }) => `
-      <tr class="${complete.some(c => c.d === d) && r.perMonth === cheapest ? 'best' : ''}">
-        <td style="min-width:170px"><strong>${esc(d.name || '(unnamed)')}</strong>${d.link ? ` <a href="${esc(d.link)}" target="_blank" rel="noopener">↗</a>` : ''}</td>
-        <td><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span></td>
-        <td><div class="incl">${S.features.filter(f => hasFeat(d, f)).map(f => `<span class="tag" title="${featState(d, f).state === 'opt' ? `Added for ${kr(num(featState(d, f).cost))}${d.type === 'lease' ? '/month' : ''}` : 'Included in the price'}">${esc(shortName(f))}</span>`).join('')}</div></td>
-        <td class="num"><strong>${kr(r.perMonth)}</strong></td>
-        <td class="num">${vsCheapest(r.perMonth)}</td>
-        <td class="num">${kr(r.payment)}${d.type === 'loan' ? `<div class="muted" style="font-size:11px">of which ${kr(r.info.amortPerMonth)} repays debt</div>` : ''}</td>
-        <td class="num">${kr(r.total)}</td>
-        <td class="num">${num(d.months)} mo</td>
-        <td class="num">${kr2(r.perMil)}</td>
-        <td style="min-width:${r.warnings.length || d.compareWith ? 190 : 0}px">${r.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check') || w.startsWith('Missing')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
+      <tr onclick="toggleRow(this, event)" class="${complete.some(c => c.d === d) && r.perMonth === cheapest ? 'best' : ''}">
+        <td class="c-name" style="min-width:170px"><button class="more" aria-expanded="false" aria-label="Show details">▸</button><strong>${esc(d.name || '(unnamed)')}</strong>${d.link ? ` <a href="${esc(d.link)}" target="_blank" rel="noopener">↗</a>` : ''}</td>
+        <td class="c-tags"><div class="incl"><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span>${S.features.filter(f => hasFeat(d, f)).map(f => `<span class="tag has" title="${featState(d, f).state === 'opt' ? `Added for ${kr(num(featState(d, f).cost))}${d.type === 'lease' ? '/month' : ''}` : 'Included in the price'}">${esc(shortName(f))}</span>`).join('')}</div></td>
+        <td class="num c-tco"><strong>${kr(r.perMonth)}</strong></td>
+        <td class="num c-vs">${vsCheapest(r.perMonth)}</td>
+        <td class="num c-pay" data-l="Monthly payment"><div>${kr(r.payment)}${d.type === 'loan' ? `<div class="muted" style="font-size:11px">of which ${kr(r.info.amortPerMonth)} repays debt</div>` : ''}</div></td>
+        <td class="num c-total" data-l="Total TCO">${kr(r.total)}</td>
+        <td class="num c-period" data-l="Period">${num(d.months)} mo</td>
+        <td class="num c-mil" data-l="Cost per mil">${kr2(r.perMil)}</td>
+        <td class="c-notes" style="min-width:${r.warnings.length || d.compareWith ? 190 : 0}px">${r.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check') || w.startsWith('Missing')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
         <td class="actions">
           <button class="small" onclick="editDeal('${d.id}')">Edit</button>
           <button class="small" onclick="duplicateDeal('${d.id}')" title="Copy this deal, e.g. to add another configuration of the same car">Copy</button>
