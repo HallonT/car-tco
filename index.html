@@ -52,7 +52,7 @@
   .warnbox div + div { margin-top: 3px; }
   .feat { display: grid; grid-template-columns: minmax(0,1fr) 150px 130px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
   .feat:last-child { border-bottom: 0; }
-  .levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .levels { margin-bottom: 14px; }
   .level { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
   .level.main { border-color: var(--accent); background: var(--accent-soft); }
   .level .lbl { font-size: 11px; color: var(--muted); }
@@ -64,6 +64,11 @@
   .empty { color: var(--muted); padding: 20px 0; text-align: center; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; padding: 5px 10px; }
+  .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+  .filter button { padding: 3px 10px; font-size: 12px; border-radius: 99px; }
+  .filter button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .incl { display: flex; flex-wrap: wrap; gap: 4px; min-width: 110px; }
+  .incl .tag { white-space: nowrap; background: #eef0f3; color: var(--text); }
   .seg button.on { background: var(--accent); color: #fff; }
   details summary { cursor: pointer; font-weight: 600; font-size: 15px; }
   details[open] summary { margin-bottom: 12px; }
@@ -98,7 +103,7 @@
       <summary>⚙️ My assumptions (shared by all deals)</summary>
       <div class="grid" id="settingsForm"></div>
       <h3>Features I care about</h3>
-      <div class="hint" style="margin-bottom:8px">"Must have" features are always included in the main TCO figure. "Maybe" features only count in the "fully loaded" figure.</div>
+      <div class="hint" style="margin-bottom:8px">Make one deal per car configuration and mark what each one includes. You get a warning when a "Must have" is missing; use any feature to filter the list.</div>
       <div id="featureSettings"></div>
       <button class="small" onclick="addFeature()">+ Add feature</button>
     </details>
@@ -160,17 +165,41 @@ const DEFAULT_SETTINGS = {
     { id: 'audio', name: 'Premium audio', priority: 'maybe' },
   ],
 };
+// Version 2: one deal per car configuration. Before that, "maybe" features with a price were optional
+// extras on a deal and only counted in a separate "fully loaded" figure.
+const DATA_VERSION = 2;
 let state = load();
 let draft = null;       // deal being edited
 let draftDirty = false;
-let sortBy = 'must';
+let sortBy = 'tco';
+let filterFeats = new Set(); // feature ids a deal must include to be listed
 
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (s && s.settings && Array.isArray(s.deals)) return { settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: s.deals };
+    if (s && s.settings && Array.isArray(s.deals)) return { version: DATA_VERSION, settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: migrate(s) };
   } catch (e) {}
-  return { settings: structuredClone(DEFAULT_SETTINGS), deals: [] };
+  return { version: DATA_VERSION, settings: structuredClone(DEFAULT_SETTINGS), deals: [] };
+}
+// Split version 1 deals with priced "maybe" options into one deal without them and one with them,
+// so both of the old figures (must-haves / fully loaded) are kept.
+function migrate(s) {
+  if ((s.version || 1) >= DATA_VERSION) return s.deals;
+  const maybe = (s.settings.features || DEFAULT_SETTINGS.features).filter(f => f.priority !== 'must');
+  const loadedId = {}; // original id -> id of the variant with the options
+  const out = [];
+  for (const d of s.deals) {
+    const opts = maybe.filter(f => d.features?.[f.id]?.state === 'opt');
+    if (!opts.length) { out.push(d); continue; }
+    const base = structuredClone(d), full = structuredClone(d);
+    opts.forEach(f => { base.features[f.id] = { state: 'na', cost: '' }; });
+    full.id = loadedId[d.id] = uid();
+    full.name = `${d.name || 'Deal'} + ${opts.map(f => f.name).join(' + ')}`;
+    out.push(base, full);
+  }
+  const fulls = new Set(Object.values(loadedId));
+  out.forEach(d => { if (fulls.has(d.id) && loadedId[d.compareWith]) d.compareWith = loadedId[d.compareWith]; });
+  return out;
 }
 function persist() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
@@ -208,15 +237,15 @@ const DEAL_SECTIONS = [
     { k: 'endCost', l: 'Expected return costs', u: 'kr', t: 'lease', h: 'Damage, wear, return fee' },
   ]},
   { title: 'Purchase & loan', fields: [
-    { k: 'price', l: 'Purchase price (base)', u: 'kr', t: 'loan', h: 'Excluding the optional features below' },
-    { k: 'down', l: 'Down payment', t: 'loan', unitKey: 'downMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'Kontantinsats – min 20% by law. In % it follows the price incl. chosen features.' },
+    { k: 'price', l: 'Purchase price (base)', u: 'kr', t: 'loan', h: 'For this configuration, excluding features you add at a cost below' },
+    { k: 'down', l: 'Down payment', t: 'loan', unitKey: 'downMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'Kontantinsats – min 20% by law. In % it follows the price incl. added features.' },
     { k: 'rate', l: 'Interest rate', u: '%', t: 'loan', h: 'Nominal rate' },
     { k: 'loanTerm', l: 'Loan term', u: 'months', t: 'loan' },
     { k: 'balloon', l: 'Balloon / residual debt', t: 'loan', unitKey: 'balloonMode', units: [['resale', '= resale value'], ['kr', 'kr'], ['pct', '% of price']], h: 'Restskuld at end of loan term. "= resale value" pays the loan down to what the car is worth, so the sale clears the debt. 0 kr = fully paid off.' },
     { k: 'loanSetup', l: 'Loan setup fee', u: 'kr', t: 'loan' },
     { k: 'aviFee', l: 'Monthly invoice fee', u: 'kr/month', t: 'loan', h: 'Aviavgift' },
-    { k: 'resale', l: 'Estimated resale value', t: 'loan', unitKey: 'resaleMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'At end of your period, base car without the features below. In % it is of the base price.' },
-    { k: 'featRetain', l: 'Feature value retained at resale', u: '%', t: 'loan', h: 'Share of option prices you get back when selling' },
+    { k: 'resale', l: 'Estimated resale value', t: 'loan', unitKey: 'resaleMode', units: [['kr', 'kr'], ['pct', '% of price']], h: 'At end of your period, without the features added at a cost below. In % it is of the purchase price above.' },
+    { k: 'featRetain', l: 'Added features: value retained', u: '%', t: 'loan', h: 'Share of option prices you get back when selling' },
   ]},
   { title: 'Running costs', fields: [
     { k: 'insurance', l: 'Insurance', u: 'kr/month', t: 'both', h: 'Helförsäkring – usually required for leasing' },
@@ -250,8 +279,10 @@ function loanPayment(P, annualRate, n, balloon) {
   return (P - balloon / Math.pow(1 + r, n)) * r / (1 - Math.pow(1 + r, -n));
 }
 
-// level: 'base' | 'must' | 'all'
-function calc(d, S, level) {
+const featState = (d, f) => (d.features || {})[f.id] || {};
+const hasFeat = (d, f) => ['std', 'opt'].includes(featState(d, f).state);
+
+function calc(d, S) {
   const months = Math.max(1, num(d.months));
   const years = months / 12;
   const mil = num(S.milPerYear);
@@ -259,14 +290,17 @@ function calc(d, S, level) {
   const warnings = [];
   const isLease = d.type === 'lease';
 
-  // Features
+  // Features: anything added at a cost is part of this configuration and always counts
   let featCost = 0;
+  const noCost = [];
   for (const f of S.features) {
-    const st = (d.features || {})[f.id] || {};
-    const counts = level === 'all' || (level === 'must' && f.priority === 'must');
-    if (f.priority === 'must' && st.state === 'na') warnings.push(`Must-have "${f.name}" is not available`);
+    const st = featState(d, f);
+    if (f.priority === 'must' && st.state === 'na') warnings.push(`Must-have "${f.name}" is not included`);
     if (f.priority === 'must' && !st.state) warnings.push(`Must-have "${f.name}" not specified`);
-    if (counts && st.state === 'opt') featCost += num(st.cost);
+    if (st.state === 'opt') {
+      featCost += num(st.cost);
+      if (st.cost === '' || st.cost === undefined) noCost.push(`cost of ${f.name}`);
+    }
   }
 
   let payment = 0, info = {};
@@ -327,7 +361,7 @@ function calc(d, S, level) {
   if (num(d.otherMonthly)) lines.push(['Other', num(d.otherMonthly) * months]);
 
   // Inputs that are still empty – the TCO is incomplete until they are filled in
-  const missing = [];
+  const missing = [...noCost];
   if (d.insurance === '' || d.insurance === undefined) missing.push('insurance');
   if (d.tires === '' || d.tires === undefined) missing.push('tyres');
   if (!(isLease && d.serviceIncl) && (d.service === '' || d.service === undefined)) missing.push('service');
@@ -344,7 +378,7 @@ function breakEven(d, S) {
   if (d.type !== 'loan' || !d.compareWith) return null;
   const lease = state.deals.find(x => x.id === d.compareWith && x.type === 'lease');
   if (!lease) return null;
-  const loan = calc(d, S, 'must'), ls = calc(lease, S, 'must');
+  const loan = calc(d, S), ls = calc(lease, S);
   const resale = loan.info.resale + (loan.perMonth - ls.perMonth) * loan.months;
   return { lease, leasePerMonth: ls.perMonth, loanPerMonth: loan.perMonth, resale, pct: loan.info.price ? resale / loan.info.price * 100 : 0,
            currentPct: loan.info.price ? loan.info.resale / loan.info.price * 100 : 0, months: loan.months };
@@ -389,55 +423,63 @@ function removeFeature(i) {
 }
 
 /* ---------------- Comparison table ---------------- */
-const SORTS = [['must', 'TCO (must-haves)'], ['all', 'TCO (fully loaded)'], ['updated', 'Last edited']];
+const SORTS = [['tco', 'TCO'], ['updated', 'Last edited']];
+const shortName = f => f.name.replace(/\s*\(.*\)\s*$/, '') || f.name;
+function toggleFilter(i) {
+  const id = state.settings.features[i].id;
+  filterFeats.has(id) ? filterFeats.delete(id) : filterFeats.add(id);
+  renderCompare();
+}
 function renderCompare() {
   document.getElementById('sortSeg').innerHTML = SORTS.map(([k, t]) => `<button class="${k === sortBy ? 'on' : ''}" onclick="sortBy='${k}';renderCompare()">${t}</button>`).join('');
   const S = state.settings;
   const el = document.getElementById('compare');
   document.getElementById('clearAllBtn').hidden = !state.deals.length;
   if (!state.deals.length) { el.innerHTML = '<div class="empty">No deals saved yet. Add a lease deal or a purchase above.</div>'; return; }
-  const rows = state.deals.map(d => ({ d, must: calc(d, S, 'must'), all: calc(d, S, 'all') }));
+  const active = S.features.filter(f => filterFeats.has(f.id));
+  const shown = state.deals.filter(d => active.every(f => hasFeat(d, f)));
+  const filterBar = S.features.length ? `<div class="filter">Only show cars with ${S.features.map((f, i) => `<button class="${filterFeats.has(f.id) ? 'on' : ''}" aria-pressed="${filterFeats.has(f.id)}" onclick="toggleFilter(${i})">${esc(shortName(f))}</button>`).join('')}${active.length ? `<span>${shown.length} of ${state.deals.length} deals</span>` : ''}</div>` : '';
+  if (!shown.length) { el.innerHTML = filterBar + '<div class="empty">No saved deal includes all of these.</div>'; return; }
+  const rows = shown.map(d => ({ d, r: calc(d, S) }));
   if (sortBy === 'updated') rows.sort((a, b) => (b.d.updated || 0) - (a.d.updated || 0));
-  else rows.sort((a, b) => a[sortBy].perMonth - b[sortBy].perMonth);
-  const complete = rows.filter(r => !r.must.warnings.some(w => w.startsWith('Must-have') || w.startsWith('Missing')));
-  const best = Math.min(...complete.map(r => r.must.perMonth));
-  // "vs cheapest" follows the TCO column being sorted on (must-haves unless sorting by fully loaded)
-  const diffLevel = sortBy === 'all' ? 'all' : 'must';
-  const cheapest = Math.min(...complete.map(r => r[diffLevel].perMonth));
+  else rows.sort((a, b) => a.r.perMonth - b.r.perMonth);
+  const complete = rows.filter(({ r }) => !r.warnings.some(w => w.startsWith('Must-have') || w.startsWith('Missing')));
+  const cheapest = Math.min(...complete.map(({ r }) => r.perMonth));
   const vsCheapest = v => {
     if (!isFinite(cheapest)) return '–';
     const diff = Math.round(v - cheapest);
     return diff === 0 ? '<span class="muted">cheapest</span>' : (diff > 0 ? '+' : '−') + kr(Math.abs(diff));
   };
-  el.innerHTML = `<div style="overflow-x:auto"><table>
+  const sub = t => `<br><span style="text-transform:none;font-weight:400">${t}</span>`;
+  el.innerHTML = `${filterBar}<div style="overflow-x:auto"><table>
     <thead><tr>
-      <th>Deal</th><th>Type</th><th class="num">Period</th><th class="num">Monthly payment<br><span style="text-transform:none;font-weight:400">to lessor / bank</span></th>
-      <th class="num">TCO / month<br><span style="text-transform:none;font-weight:400">must-haves</span></th>
-      <th class="num">TCO / month<br><span style="text-transform:none;font-weight:400">fully loaded</span></th>
-      <th class="num">Vs cheapest<br><span style="text-transform:none;font-weight:400">per month</span></th>
-      <th class="num">Total TCO<br><span style="text-transform:none;font-weight:400">must-haves</span></th>
+      <th>Deal</th><th>Type</th><th>Includes</th>
+      <th class="num">TCO${sub('per month')}</th>
+      <th class="num">Vs cheapest${sub('per month')}</th>
+      <th class="num">Monthly payment${sub('to lessor / bank')}</th>
+      <th class="num">Total TCO</th><th class="num">Period</th>
       <th class="num">Cost / mil</th><th>Notes</th><th></th>
     </tr></thead><tbody>
-    ${rows.map(({ d, must, all }) => `
-      <tr class="${must.perMonth === best ? 'best' : ''}">
+    ${rows.map(({ d, r }) => `
+      <tr class="${complete.some(c => c.d === d) && r.perMonth === cheapest ? 'best' : ''}">
         <td style="min-width:170px"><strong>${esc(d.name || '(unnamed)')}</strong>${d.link ? ` <a href="${esc(d.link)}" target="_blank" rel="noopener">↗</a>` : ''}</td>
         <td><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span></td>
+        <td><div class="incl">${S.features.filter(f => hasFeat(d, f)).map(f => `<span class="tag" title="${featState(d, f).state === 'opt' ? `Added for ${kr(num(featState(d, f).cost))}${d.type === 'lease' ? '/month' : ''}` : 'Included in the price'}">${esc(shortName(f))}</span>`).join('')}</div></td>
+        <td class="num"><strong>${kr(r.perMonth)}</strong></td>
+        <td class="num">${vsCheapest(r.perMonth)}</td>
+        <td class="num">${kr(r.payment)}${d.type === 'loan' ? `<div class="muted" style="font-size:11px">of which ${kr(r.info.amortPerMonth)} repays debt</div>` : ''}</td>
+        <td class="num">${kr(r.total)}</td>
         <td class="num">${num(d.months)} mo</td>
-        <td class="num">${kr(must.payment)}${d.type === 'loan' ? `<div class="muted" style="font-size:11px">of which ${kr(must.info.amortPerMonth)} repays debt</div>` : ''}</td>
-        <td class="num"><strong>${kr(must.perMonth)}</strong></td>
-        <td class="num">${kr(all.perMonth)}</td>
-        <td class="num">${vsCheapest((diffLevel === 'all' ? all : must).perMonth)}</td>
-        <td class="num">${kr(must.total)}</td>
-        <td class="num">${kr2(must.perMil)}</td>
-        <td style="min-width:${must.warnings.length || d.compareWith ? 190 : 0}px">${must.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check') || w.startsWith('Missing')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
+        <td class="num">${kr2(r.perMil)}</td>
+        <td style="min-width:${r.warnings.length || d.compareWith ? 190 : 0}px">${r.warnings.filter(w => w.startsWith('Must-have') || w.startsWith('Unit check') || w.startsWith('Missing')).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}${(() => { const b = breakEven(d, S); return b ? `<div class="muted" style="font-size:12px">Beats lease if worth &gt; ${pct1(b.pct)} after ${b.months} mo (now ${pct1(b.currentPct)})</div>` : ''; })()}</td>
         <td class="actions">
           <button class="small" onclick="editDeal('${d.id}')">Edit</button>
-          <button class="small" onclick="duplicateDeal('${d.id}')">Copy</button>
+          <button class="small" onclick="duplicateDeal('${d.id}')" title="Copy this deal, e.g. to add another configuration of the same car">Copy</button>
           <button class="small danger" onclick="deleteDeal('${d.id}')">Delete</button>
         </td>
       </tr>`).join('')}
     </tbody></table></div>
-    <div class="hint" style="margin-top:8px">Green row = cheapest complete deal (all must-haves, nothing missing). “Vs cheapest” is measured from the cheapest complete deal and follows the TCO you sort by. Compare TCO per month — deals with different periods are not comparable on total.</div>`;
+    <div class="hint" style="margin-top:8px">Green row = cheapest complete deal shown (all must-haves, nothing missing); “Vs cheapest” is measured from it. Use Copy to add another configuration of the same car. Compare TCO per month — deals with different periods are not comparable on total.</div>`;
 }
 
 /* ---------------- Editor ---------------- */
@@ -494,16 +536,16 @@ function renderEditor() {
       </select></span><span class="hint">Shows the resale value at which buying is cheaper than leasing.${leases.length ? '' : ' Save a lease deal first.'}</span></label>`;
   }
   // Features
-  html += `<h3>Optional features</h3><div class="hint" style="margin-bottom:6px">${isLease ? 'Premium added to the monthly fee.' : 'Price of the option, added to the purchase price (and financed).'}</div>`;
+  html += `<h3>Features of this configuration</h3><div class="hint" style="margin-bottom:6px">${isLease ? 'A feature added at a cost is added to the monthly fee.' : 'A feature added at a cost is added to the purchase price (and financed).'} For another version of the car, save this deal and use Copy.</div>`;
   html += state.settings.features.map(f => {
     const st = d.features[f.id] || {};
     return `<div class="feat">
       <div>${esc(f.name)} <span class="tag ${f.priority}">${f.priority === 'must' ? 'must have' : 'maybe'}</span></div>
       <select data-feat="${f.id}" data-p="state">
         <option value="" ${!st.state ? 'selected' : ''}>— not specified —</option>
-        <option value="std" ${st.state === 'std' ? 'selected' : ''}>Standard (included)</option>
-        <option value="opt" ${st.state === 'opt' ? 'selected' : ''}>Option, costs extra</option>
-        <option value="na" ${st.state === 'na' ? 'selected' : ''}>Not available</option>
+        <option value="std" ${st.state === 'std' ? 'selected' : ''}>Included in the price</option>
+        <option value="opt" ${st.state === 'opt' ? 'selected' : ''}>Added, costs extra</option>
+        <option value="na" ${st.state === 'na' ? 'selected' : ''}>Not included</option>
       </select>
       <div class="row" style="display:flex;align-items:center;gap:6px">
         <input type="text" inputmode="decimal" data-feat="${f.id}" data-p="cost" value="${esc(st.cost ?? '')}" ${st.state === 'opt' ? '' : 'disabled'} placeholder="0">
@@ -549,16 +591,15 @@ function renderEditor() {
 
 function renderResult() {
   const S = state.settings, d = draft;
-  const base = calc(d, S, 'base'), must = calc(d, S, 'must'), all = calc(d, S, 'all');
-  const lvl = (lbl, r, main) => `<div class="level ${main ? 'main' : ''}"><div class="lbl">${lbl}</div><div class="big">${kr(r.perMonth)}</div><div class="sub">per month · ${kr(r.total)} total</div></div>`;
+  const r = calc(d, S);
   let extra = '';
   if (d.type === 'loan') {
-    const i = must.info;
+    const i = r.info;
     extra = `<table class="breakdown" style="margin-top:12px;font-size:12px">
       <tr><td class="muted">Down payment</td><td class="num">${kr(i.down)}${i.price ? ` (${(i.down / i.price * 100).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} %)` : ''}</td></tr>
       <tr><td class="muted">Loan amount</td><td class="num">${kr(i.financed)}</td></tr>
-      <tr><td class="muted">Monthly loan payment (excl. avi)</td><td class="num">${kr(must.payment)}</td></tr>
-      <tr><td class="muted">  of which interest (avg.)</td><td class="num">${kr(must.payment - i.amortPerMonth)}</td></tr>
+      <tr><td class="muted">Monthly loan payment (excl. avi)</td><td class="num">${kr(r.payment)}</td></tr>
+      <tr><td class="muted">  of which interest (avg.)</td><td class="num">${kr(r.payment - i.amortPerMonth)}</td></tr>
       <tr><td class="muted">  of which repaying the loan (avg.)</td><td class="num">${kr(i.amortPerMonth)}</td></tr>
       ${i.balloon ? `<tr><td class="muted">Balloon due after ${i.term} months</td><td class="num">${kr(i.balloon)}</td></tr>` : ''}
       ${i.remaining ? `<tr><td class="muted">Debt left when you sell</td><td class="num">${kr(i.remaining)}</td></tr>` : ''}
@@ -572,19 +613,19 @@ function renderResult() {
     extra += `<div class="${better ? 'level main' : 'level'}" style="margin-top:12px">
       <div class="lbl">Buy vs lease: ${esc(be.lease.name || 'lease')}</div>
       <div style="font-size:13px;margin:4px 0">Lease ${kr(be.leasePerMonth)}/mo · buy ${kr(be.loanPerMonth)}/mo → <strong>${better ? 'buying' : 'leasing'} is ${kr(Math.abs(be.leasePerMonth - be.loanPerMonth))}/mo cheaper</strong></div>
-      <div class="sub">Buying wins if the car is worth more than <strong>${kr(be.resale)}</strong> (${pct1(be.pct)} of price) after ${be.months} months. You assume ${kr(must.info.resale)} (${pct1(be.currentPct)}).</div>
+      <div class="sub">Buying wins if the car is worth more than <strong>${kr(be.resale)}</strong> (${pct1(be.pct)} of price) after ${be.months} months. You assume ${kr(r.info.resale)} (${pct1(be.currentPct)}).</div>
     </div>`;
   }
-  const warns = must.warnings;
+  const warns = r.warnings;
   document.getElementById('result').innerHTML = `
     <h2>Total cost of ownership</h2>
-    <div class="levels">${lvl('Base car', base)}${lvl('+ must-haves', must, true)}${lvl('Fully loaded', all)}</div>
+    <div class="levels"><div class="level main"><div class="lbl">This configuration</div><div class="big">${kr(r.perMonth)}</div><div class="sub">per month · ${kr(r.total)} total</div></div></div>
     <table class="breakdown">
-      <tr><th>Breakdown (with must-haves)</th><th class="num">${must.months} months</th></tr>
-      ${must.lines.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="num ${v < 0 ? 'neg' : ''}">${kr(v)}</td></tr>`).join('')}
-      <tr class="total"><td>Total</td><td class="num">${kr(must.total)}</td></tr>
+      <tr><th>Breakdown</th><th class="num">${r.months} months</th></tr>
+      ${r.lines.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="num ${v < 0 ? 'neg' : ''}">${kr(v)}</td></tr>`).join('')}
+      <tr class="total"><td>Total</td><td class="num">${kr(r.total)}</td></tr>
     </table>
-    <div class="muted" style="font-size:12px;margin-top:6px">${kr2(must.perMil)} per mil at ${num(S.milPerYear).toLocaleString('sv-SE')} mil/year</div>
+    <div class="muted" style="font-size:12px;margin-top:6px">${kr2(r.perMil)} per mil at ${num(S.milPerYear).toLocaleString('sv-SE')} mil/year</div>
     ${extra}
     ${warns.length ? `<div class="warnbox">${warns.map(w => `<div>⚠ ${esc(w)}</div>`).join('')}</div>` : ''}`;
 }
@@ -619,16 +660,19 @@ function importData(input) {
     const s = JSON.parse(t);
     if (!s.settings || !Array.isArray(s.deals)) throw new Error('Not a car TCO export');
     // Files marked mergeOnly (e.g. researched deal lists) are always added, never replace your data
-    const replace = s.mergeOnly ? false : confirm(`Import ${s.deals.length} deal(s).\n\nOK = replace everything (incl. settings)\nCancel = merge deals into the current list`);
-    if (replace) state = { settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: s.deals };
+    const deals = migrate(s);
+    const replace = s.mergeOnly ? false : confirm(`Import ${deals.length} deal(s).\n\nOK = replace everything (incl. settings)\nCancel = merge deals into the current list`);
+    if (replace) state = { version: DATA_VERSION, settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals };
     else {
       const ids = new Set(state.deals.map(d => d.id));
-      s.deals.forEach(d => { if (ids.has(d.id)) d.id = uid(); state.deals.push(d); });
+      const newId = {}; // keep "compare with lease" links when an id is already taken
+      deals.forEach(d => { if (ids.has(d.id)) d.id = newId[d.id] = uid(); });
+      deals.forEach(d => { if (newId[d.compareWith]) d.compareWith = newId[d.compareWith]; state.deals.push(d); });
       const fids = new Set(state.settings.features.map(f => f.id));
       s.settings.features.forEach(f => { if (!fids.has(f.id)) state.settings.features.push(f); });
     }
     persist(); renderSettings(); refresh(true);
-    if (s.mergeOnly) alert(`Added ${s.deals.length} deal(s).`);
+    if (s.mergeOnly) alert(`Added ${deals.length} deal(s).`);
   }).catch(e => alert('Import failed: ' + e.message)).finally(() => input.value = '');
 }
 
