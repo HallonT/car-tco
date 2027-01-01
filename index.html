@@ -133,7 +133,7 @@
   <button onclick="newDeal('loan')">+ New purchase (loan)</button>
   <button onclick="exportData()" title="Download all deals and settings as a JSON file">Export</button>
   <button onclick="document.getElementById('importFile').click()" title="Load deals from a JSON file">Import</button>
-  <button class="danger" id="clearAllBtn" onclick="openClearAll()" title="Delete all saved deals">Clear all</button>
+  <button class="danger" id="clearAllBtn" onclick="openClearAll()" title="Delete your own deals and changes">Clear mine</button>
   <input type="file" id="importFile" accept="application/json" hidden onchange="importData(this)">
 </header>
 
@@ -155,6 +155,7 @@
       <span class="muted" style="font-weight:400;font-size:12px">Sort by</span>
       <span class="seg" id="sortSeg"></span>
     </h2>
+    <div id="listInfo" class="hint" style="margin-bottom:8px"></div>
     <div id="compare"></div>
   </div>
 
@@ -173,12 +174,12 @@
 </main>
 
 <dialog id="clearDialog">
-  <h2>Delete all deals?</h2>
+  <h2>Delete your deals and changes?</h2>
   <p id="clearText"></p>
   <div class="btns">
     <button onclick="clearDialog.close()">Cancel</button>
     <button onclick="exportData()">Export backup first</button>
-    <button class="danger-solid" onclick="clearAll()">Delete all</button>
+    <button class="danger-solid" onclick="clearAll()">Delete mine</button>
   </div>
 </dialog>
 
@@ -207,8 +208,14 @@ const DEFAULT_SETTINGS = {
 };
 // Version 2: one deal per car configuration. Before that, "maybe" features with a price were optional
 // extras on a deal and only counted in a separate "fully loaded" figure.
-const DATA_VERSION = 2;
-let state = load();
+// Version 3: cars.json in the repo holds the published cars. Only your own deals and the fields you
+// changed on published cars ("overrides") are saved in the browser.
+const DATA_VERSION = 3;
+const PUB_KEY = 'car-tco-published'; // last published list, so the page also works offline
+let published = loadPublished();
+let listStatus = 'loading'; // 'loading' | 'ok' | 'failed'
+// state.deals is the merged list on screen; toStore() splits it up again for saving
+let state = buildState(load());
 let draft = null;       // deal being edited
 let draftDirty = false;
 let sortBy = 'tco';
@@ -217,14 +224,92 @@ let filterFeats = new Set(); // feature ids a deal must include to be listed
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (s && s.settings && Array.isArray(s.deals)) return { version: DATA_VERSION, settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals: migrate(s) };
+    if (s && s.settings && Array.isArray(s.deals)) return toV3(s);
   } catch (e) {}
-  return { version: DATA_VERSION, settings: structuredClone(DEFAULT_SETTINGS), deals: [] };
+  return { settings: structuredClone(DEFAULT_SETTINGS), deals: [], overrides: {}, hidden: [] };
+}
+function toV3(s) {
+  return { settings: { ...structuredClone(DEFAULT_SETTINGS), ...s.settings }, deals: migrate(s), overrides: s.overrides || {}, hidden: s.hidden || [] };
+}
+function loadPublished() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PUB_KEY));
+    if (p && Array.isArray(p.deals)) return p;
+  } catch (e) {}
+  return { updated: '', deals: [] };
+}
+
+/* Published cars + your changes */
+function pubDeal(id) { return published.deals.find(d => d.id === id); }
+function plain(v) { return v === undefined || v === null || v === false ? '' : String(v); }
+// The fields where a deal differs from the published one, or null if there are none
+function diffDeal(pub, d) {
+  const o = {};
+  for (const k of new Set([...Object.keys(pub), ...Object.keys(d)])) {
+    if (['id', 'created', 'updated', 'features'].includes(k)) continue;
+    if (plain(pub[k]) !== plain(d[k])) o[k] = d[k] ?? '';
+  }
+  const feats = {}, pf = pub.features || {}, df = d.features || {};
+  for (const k of new Set([...Object.keys(pf), ...Object.keys(df)])) {
+    const a = pf[k] || {}, b = df[k] || {};
+    if (plain(a.state) !== plain(b.state) || plain(a.cost) !== plain(b.cost)) feats[k] = { state: b.state || '', cost: b.cost ?? '' };
+  }
+  if (Object.keys(feats).length) o.features = feats;
+  return Object.keys(o).length ? { ...o, updated: d.updated } : null;
+}
+function applyOverride(pub, o = {}) {
+  return structuredClone({ ...pub, ...o, id: pub.id, features: { ...pub.features, ...o.features } });
+}
+function buildState(store) {
+  const own = new Map(store.deals.map(d => [d.id, d]));
+  const pending = { ...store.overrides }; // changes to cars not on screen: hidden, or list not loaded yet
+  const hidden = store.hidden.filter(id => !own.has(id));
+  const deals = published.deals.filter(p => !hidden.includes(p.id)).map(p => {
+    const mine = own.get(p.id), o = pending[p.id];
+    own.delete(p.id); delete pending[p.id];
+    return mine || applyOverride(p, o);
+  });
+  return { settings: store.settings, deals: [...deals, ...own.values()], pending, hidden };
+}
+function toStore() {
+  const store = { version: DATA_VERSION, settings: state.settings, deals: [], overrides: { ...state.pending }, hidden: [...state.hidden] };
+  for (const d of state.deals) {
+    const pub = pubDeal(d.id);
+    if (!pub) { store.deals.push(d); continue; }
+    const o = diffDeal(pub, d);
+    if (o) store.overrides[d.id] = o;
+  }
+  return store;
+}
+function setPublished(next) {
+  const store = toStore(), ids = new Set(next.deals.map(d => d.id));
+  // A car taken off the list stays as your own deal if you had changed it
+  for (const old of published.deals) {
+    if (ids.has(old.id)) continue;
+    if (store.overrides[old.id] && !store.hidden.includes(old.id)) store.deals.push(applyOverride(old, store.overrides[old.id]));
+    delete store.overrides[old.id];
+    store.hidden = store.hidden.filter(id => id !== old.id);
+  }
+  published = next;
+  try { localStorage.setItem(PUB_KEY, JSON.stringify(next)); } catch (e) {}
+  state = buildState(store);
+  persist();
+}
+async function fetchPublished() {
+  try {
+    const res = await fetch('cars.json', { cache: 'no-cache' });
+    if (!res.ok) throw new Error(res.status);
+    const p = await res.json();
+    if (!Array.isArray(p.deals)) throw new Error('Not a car list');
+    setPublished(p);
+    listStatus = 'ok';
+  } catch (e) { listStatus = 'failed'; }
+  refresh();
 }
 // Split version 1 deals with priced "maybe" options into one deal without them and one with them,
 // so both of the old figures (must-haves / fully loaded) are kept.
 function migrate(s) {
-  if ((s.version || 1) >= DATA_VERSION) return s.deals;
+  if ((s.version || 1) >= 2) return s.deals;
   const maybe = (s.settings.features || DEFAULT_SETTINGS.features).filter(f => f.priority !== 'must');
   const loadedId = {}; // original id -> id of the variant with the options
   const out = [];
@@ -242,7 +327,7 @@ function migrate(s) {
   return out;
 }
 function persist() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(toStore())); }
   catch (e) {
     if (!persist.warned) { persist.warned = true; alert('This browser blocks local storage for this page, so deals will not be remembered. Use Export to save them to a file.'); }
   }
@@ -475,12 +560,41 @@ function toggleRow(tr, e) {
   if (e.target.closest('a, button:not(.more)')) return;
   tr.querySelector('.more').setAttribute('aria-expanded', tr.classList.toggle('open'));
 }
+// What is stored only in this browser
+function countMine() {
+  const store = toStore();
+  const own = store.deals.length, changed = Object.keys(store.overrides).length, hidden = store.hidden.length;
+  return { own, changed, hidden, total: own + changed + hidden };
+}
+function renderListInfo() {
+  const m = countMine(), n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
+  const mine = [m.own && n(m.own, 'own deal', 'own deals'), m.changed && `changes to ${n(m.changed, 'car', 'cars')}`].filter(Boolean).join(' and ');
+  document.getElementById('listInfo').innerHTML = [
+    listStatus === 'failed' ? `<span class="warn">⚠ Could not load the published car list${published.deals.length ? `, showing the one from ${esc(published.updated)}` : ''}.</span>`
+      : published.updated ? `Car list updated ${esc(published.updated)}.` : '',
+    mine ? `Saved only in this browser: ${mine}. Use Export and Import to move them to another device.` : '',
+    m.hidden ? `${n(m.hidden, 'published car is', 'published cars are')} hidden. <button class="small" onclick="showHidden()">Show again</button>` : '',
+  ].filter(Boolean).join(' ');
+}
+function showHidden() {
+  const store = toStore();
+  store.hidden = [];
+  state = buildState(store); persist(); refresh();
+}
+function resetDeal(id) {
+  const pub = pubDeal(id);
+  if (!confirm(`Go back to the published version of "${pub.name}"? Your changes to this car are removed.`)) return;
+  state.deals = state.deals.map(d => d.id === id ? structuredClone(pub) : d); persist();
+  if (draft && draft.id === id) closeEditor(true);
+  renderCompare();
+}
 function renderCompare() {
   document.getElementById('sortSeg').innerHTML = SORTS.map(([k, t]) => `<button class="${k === sortBy ? 'on' : ''}" onclick="sortBy='${k}';renderCompare()">${t}</button>`).join('');
   const S = state.settings;
   const el = document.getElementById('compare');
-  document.getElementById('clearAllBtn').hidden = !state.deals.length;
-  if (!state.deals.length) { el.innerHTML = '<div class="empty">No deals saved yet. Add a lease deal or a purchase above.</div>'; return; }
+  document.getElementById('clearAllBtn').hidden = !countMine().total;
+  renderListInfo();
+  if (!state.deals.length) { el.innerHTML = `<div class="empty">${listStatus === 'loading' ? 'Loading cars…' : 'No cars to show. Add a lease deal or a purchase above.'}</div>`; return; }
   const active = S.features.filter(f => filterFeats.has(f.id));
   const shown = state.deals.filter(d => active.every(f => hasFeat(d, f)));
   const filterBar = S.features.length ? `<div class="filter">Only show cars with ${S.features.map((f, i) => `<button class="${filterFeats.has(f.id) ? 'on' : ''}" aria-pressed="${filterFeats.has(f.id)}" onclick="toggleFilter(${i})">${esc(shortName(f))}</button>`).join('')}${active.length ? `<span>${shown.length} of ${state.deals.length} deals</span>` : ''}</div>` : '';
@@ -508,7 +622,7 @@ function renderCompare() {
     ${rows.map(({ d, r }) => `
       <tr onclick="toggleRow(this, event)" class="${complete.some(c => c.d === d) && r.perMonth === cheapest ? 'best' : ''}">
         <td class="c-name" style="min-width:170px"><button class="more" aria-expanded="false" aria-label="Show details">▸</button><strong>${esc(d.name || '(unnamed)')}</strong>${d.link ? ` <a href="${esc(d.link)}" target="_blank" rel="noopener">↗</a>` : ''}</td>
-        <td class="c-tags"><div class="incl"><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span>${S.features.filter(f => hasFeat(d, f)).map(f => `<span class="tag has" title="${featState(d, f).state === 'opt' ? `Added for ${kr(num(featState(d, f).cost))}${d.type === 'lease' ? '/month' : ''}` : 'Included in the price'}">${esc(shortName(f))}</span>`).join('')}</div></td>
+        <td class="c-tags"><div class="incl"><span class="tag ${d.type}">${d.type === 'lease' ? 'Lease' : 'Loan'}</span>${S.features.filter(f => hasFeat(d, f)).map(f => `<span class="tag has" title="${featState(d, f).state === 'opt' ? `Added for ${kr(num(featState(d, f).cost))}${d.type === 'lease' ? '/month' : ''}` : 'Included in the price'}">${esc(shortName(f))}</span>`).join('')}${!pubDeal(d.id) ? '<span class="tag" title="Saved only in this browser">Own</span>' : diffDeal(pubDeal(d.id), d) ? '<span class="tag" title="You changed this published car. Your changes are saved only in this browser">Edited</span>' : ''}</div></td>
         <td class="num c-tco"><strong>${kr(r.perMonth)}</strong></td>
         <td class="num c-vs">${vsCheapest(r.perMonth)}</td>
         <td class="num c-pay" data-l="Monthly payment"><div>${kr(r.payment)}${d.type === 'loan' ? `<div class="muted" style="font-size:11px">of which ${kr(r.info.amortPerMonth)} repays debt</div>` : ''}</div></td>
@@ -519,7 +633,8 @@ function renderCompare() {
         <td class="actions">
           <button class="small" onclick="editDeal('${d.id}')">Edit</button>
           <button class="small" onclick="duplicateDeal('${d.id}')" title="Copy this deal, e.g. to add another configuration of the same car">Copy</button>
-          <button class="small danger" onclick="deleteDeal('${d.id}')">Delete</button>
+          ${pubDeal(d.id) && diffDeal(pubDeal(d.id), d) ? `<button class="small" onclick="resetDeal('${d.id}')" title="Remove your changes and use the published version">Reset</button>` : ''}
+          <button class="small danger" onclick="deleteDeal('${d.id}')">${pubDeal(d.id) ? 'Hide' : 'Delete'}</button>
         </td>
       </tr>`).join('')}
     </tbody></table></div>
@@ -536,7 +651,13 @@ function duplicateDeal(id) {
 }
 function deleteDeal(id) {
   const d = state.deals.find(x => x.id === id);
-  if (!confirm(`Delete "${d.name || 'unnamed deal'}"?`)) return;
+  const pub = pubDeal(id);
+  if (!confirm(pub ? `Hide "${d.name}"? You can show it again from the line above the list.` : `Delete "${d.name || 'unnamed deal'}"?`)) return;
+  if (pub) {
+    const o = diffDeal(pub, d);
+    if (o) state.pending[id] = o;
+    state.hidden.push(id);
+  }
   state.deals = state.deals.filter(x => x.id !== id); persist();
   if (draft && draft.id === id) closeEditor(true);
   renderCompare();
@@ -677,13 +798,13 @@ function renderResult() {
 /* ---------------- Clear all ---------------- */
 const clearDialog = document.getElementById('clearDialog');
 function openClearAll() {
-  const n = state.deals.length;
+  const m = countMine();
   document.getElementById('clearText').textContent =
-    `This permanently removes all ${n} saved deal${n === 1 ? '' : 's'} from this browser. Your assumptions and feature list are kept. This cannot be undone – export a backup first if you might want them back.`;
+    `This permanently removes your own deals (${m.own}), your changes to published cars (${m.changed}) and your list of hidden cars (${m.hidden}) from this browser. The published cars, your assumptions and your feature list are kept. This cannot be undone – export a backup first if you might want them back.`;
   clearDialog.showModal();
 }
 function clearAll() {
-  state.deals = []; persist();
+  state = buildState({ settings: state.settings, deals: [], overrides: {}, hidden: [] }); persist();
   if (draft) closeEditor(true);
   clearDialog.close();
   renderCompare();
@@ -691,7 +812,7 @@ function clearAll() {
 
 /* ---------------- Import / export ---------------- */
 function exportData() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(toStore(), null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `car-tco-${new Date().toISOString().slice(0, 10)}.json`;
@@ -704,19 +825,30 @@ function importData(input) {
     const s = JSON.parse(t);
     if (!s.settings || !Array.isArray(s.deals)) throw new Error('Not a car TCO export');
     // Files marked mergeOnly (e.g. researched deal lists) are always added, never replace your data
-    const deals = migrate(s);
-    const replace = s.mergeOnly ? false : confirm(`Import ${deals.length} deal(s).\n\nOK = replace everything (incl. settings)\nCancel = merge deals into the current list`);
-    if (replace) state = { version: DATA_VERSION, settings: { ...DEFAULT_SETTINGS, ...s.settings }, deals };
+    const inc = toV3(s), nChanged = Object.keys(inc.overrides).length;
+    const what = `${inc.deals.length} deal(s)${nChanged ? ` and changes to ${nChanged} car(s)` : ''}`;
+    const replace = s.mergeOnly ? false : confirm(`Import ${what}.\n\nOK = replace your own deals, changes and settings\nCancel = merge into what you have`);
+    if (replace) state = buildState(inc);
     else {
-      const ids = new Set(state.deals.map(d => d.id));
-      const newId = {}; // keep "compare with lease" links when an id is already taken
-      deals.forEach(d => { if (ids.has(d.id)) d.id = newId[d.id] = uid(); });
-      deals.forEach(d => { if (newId[d.compareWith]) d.compareWith = newId[d.compareWith]; state.deals.push(d); });
-      const fids = new Set(state.settings.features.map(f => f.id));
-      s.settings.features.forEach(f => { if (!fids.has(f.id)) state.settings.features.push(f); });
+      const store = toStore();
+      const ownIds = new Set(store.deals.map(d => d.id)), newId = {};
+      const isV3 = (s.version || 1) >= 3;
+      // Same id: a published car takes the imported figures, and a version 3 file updates your own deal.
+      // Older files add a copy, and keep their "compare with lease" links.
+      inc.deals.forEach(d => { if (ownIds.has(d.id) && !isV3) d.id = newId[d.id] = uid(); });
+      inc.deals.forEach(d => { if (newId[d.compareWith]) d.compareWith = newId[d.compareWith]; });
+      const incIds = new Set(inc.deals.map(d => d.id));
+      store.deals = [...store.deals.filter(d => !incIds.has(d.id)), ...inc.deals];
+      for (const [id, o] of Object.entries(inc.overrides)) {
+        const cur = store.overrides[id];
+        store.overrides[id] = { ...cur, ...o, ...(cur?.features || o.features ? { features: { ...cur?.features, ...o.features } } : {}) };
+      }
+      const fids = new Set(store.settings.features.map(f => f.id));
+      inc.settings.features.forEach(f => { if (!fids.has(f.id)) store.settings.features.push(f); });
+      state = buildState(store);
     }
     persist(); renderSettings(); refresh(true);
-    if (s.mergeOnly) alert(`Added ${deals.length} deal(s).`);
+    if (s.mergeOnly) alert(`Added ${what}.`);
   }).catch(e => alert('Import failed: ' + e.message)).finally(() => input.value = '');
 }
 
@@ -727,7 +859,7 @@ function refresh(rerenderEditor) {
 }
 renderSettings();
 renderCompare();
-if (!state.deals.length) document.getElementById('settingsBox').open = true;
+fetchPublished().then(() => { if (!state.deals.length) document.getElementById('settingsBox').open = true; });
 </script>
 </body>
 </html>
